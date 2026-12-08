@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { inspect } from 'node:util';
 import { Logger } from '@nestjs/common';
 import { providerError } from '@nestjs/ai/testing';
 import { eq, sql } from 'drizzle-orm';
 import ts from 'typescript';
 import { ConversationsService } from '../src/chat/conversations.service.js';
 import { conversations } from '../src/database/chat.schema.js';
+import { workouts } from '../src/database/domain.schema.js';
 import { DiaryService } from '../src/diary/diary.service.js';
 import { formatKst } from '../src/schedules/kst.js';
 import { SpendingService } from '../src/spending/spending.service.js';
@@ -379,6 +381,46 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('답변 스트리밍 (e2e)', () 
     } finally {
       logged.mockRestore();
       saveTurn.mockRestore();
+    }
+  });
+
+  it('Tool의 쿼리가 실패해도 그 값은 로그에 남지 않고 모델은 Internal server error를 읽는다', async () => {
+    const { headers, id } = await owner('tool-query-fails');
+    const marker = '로그에-남으면-안-되는-Tool-표식';
+    // A real failed query, as a copied service's would be: a CHECK violation of a row holding the marker.
+    const write = vi.spyOn(t.app.get(DiaryService), 'write').mockImplementationOnce(async () => {
+      await t.db.insert(workouts).values({
+        ownerId: 'tool-query-fails',
+        doneOn: '2026-12-01',
+        kind: 'running',
+        distanceM: -5,
+        durationS: 100,
+        memo: marker,
+        dedupeKey: 'k',
+      });
+      throw new Error('unreachable');
+    });
+    t.model.reply(
+      { toolCalls: [{ name: 'write-diary', input: { date: '2026-12-09', content: marker, tags: [] } }] },
+      '쓰지 못했어요.',
+    );
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const chunks = await readAll(await send(headers, id, '일기 써 줘'));
+      expect(textOf(chunks)).toBe('쓰지 못했어요.');
+
+      // What the model read is unchanged: never the error's own message.
+      expect(t.model.lastCall?.toolResults).toEqual([
+        expect.objectContaining({ toolName: 'write-diary', output: 'Internal server error' }),
+      ]);
+      expect(logged).toHaveBeenCalled();
+      const lines = inspect(logged.mock.calls, { depth: 10 });
+      expect(lines).not.toContain(marker);
+      expect(lines).toContain('DrizzleQueryError (23514)');
+      expect(lines).toContain('write-diary');
+    } finally {
+      logged.mockRestore();
+      write.mockRestore();
     }
   });
 

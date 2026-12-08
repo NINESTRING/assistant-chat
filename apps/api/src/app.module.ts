@@ -1,7 +1,7 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { Module, StandardSchemaValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { AiModule } from '@nestjs/ai';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { DrizzleModule } from '@nestjs/drizzle';
@@ -12,6 +12,7 @@ import { envSchema, type Env } from './config.js';
 import { ChatModule } from './chat/chat.module.js';
 import { DiaryModule } from './diary/diary.module.js';
 import { HealthController } from './health/health.controller.js';
+import { SafeExceptionFilter } from './safe-exception.filter.js';
 import { SchedulesModule } from './schedules/schedules.module.js';
 import { SpendingModule } from './spending/spending.module.js';
 import { WorkoutsModule } from './workouts/workouts.module.js';
@@ -83,6 +84,8 @@ import { WorkoutsModule } from './workouts/workouts.module.js';
   providers: [
     { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Instead of Nest's default handler, which logs a failed query's error whole: its cause holds the row's values.
+    { provide: APP_FILTER, useClass: SafeExceptionFilter },
   ],
 })
 export class AppModule {}
