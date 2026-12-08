@@ -12,7 +12,8 @@
     "start:prod": "node dist/main",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "vitest run --config ./vitest.config.e2e.ts --no-file-parallelism"
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts --no-file-parallelism",
+    "dev:token": "node scripts/dev-token.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.115",
