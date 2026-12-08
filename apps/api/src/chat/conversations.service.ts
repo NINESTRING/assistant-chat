@@ -85,7 +85,10 @@ export class ConversationsService {
     }
   }
 
-  /** The latest messages that fit the budget, starting at a question of the user. */
+  /**
+   * The latest messages that fit the budget, starting at a question of the user.
+   * Takes no owner: call it only with an id this request has claimed with `claim()`.
+   */
   async history(id: string): Promise<ModelMessage[]> {
     const rows = await this.db
       .select({ content: messages.content, tokens: messages.tokens })
@@ -109,7 +112,10 @@ export class ConversationsService {
     return kept.reverse();
   }
 
-  /** Saves a whole turn, the question and everything the call added, and frees the conversation. */
+  /**
+   * Saves a whole turn, the question and everything the call added, and frees the conversation.
+   * Takes no owner: call it only with an id this request has claimed with `claim()`.
+   */
   async saveTurn(id: string, turn: ModelMessage[]): Promise<void> {
     await this.db.transaction(async (tx) => {
       // One statement for the turn: its messages are stored together, in order, or not at all.
@@ -123,7 +129,10 @@ export class ConversationsService {
     });
   }
 
-  /** Frees the conversation after an answer that failed or was cancelled. Nothing of the turn is kept. */
+  /**
+   * Frees the conversation after an answer that failed or was cancelled. Nothing of the turn is kept.
+   * Takes no owner: call it only with an id this request has claimed with `claim()`.
+   */
   async release(id: string): Promise<void> {
     await this.db.update(conversations).set({ answeringUntil: null }).where(eq(conversations.id, id));
   }

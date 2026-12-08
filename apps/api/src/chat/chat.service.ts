@@ -1,0 +1,59 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { AiModelError, AiService } from '@nestjs/ai';
+import type { ModelMessage } from 'ai';
+import { ANSWER_TIMEOUT_MS, ConversationsService } from './conversations.service.js';
+import { buildInstructions } from './instructions.js';
+import { ALL_TOOLS } from './tools.js';
+
+@Injectable()
+export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+
+  constructor(
+    private readonly ai: AiService,
+    private readonly conversationsService: ConversationsService,
+  ) {}
+
+  /** Streams the answer to `text` as the AI SDK's UI message stream, and saves the turn once it's complete. */
+  async answer(ownerId: string, conversationId: string, text: string, request: unknown): Promise<Response> {
+    // The owner's check: from here on, the conversation is known to be theirs, and claimed by this answer.
+    await this.conversationsService.claim(ownerId, conversationId);
+    try {
+      return await this.stream(conversationId, text, request);
+    } catch (error) {
+      await this.conversationsService.release(conversationId);
+      throw error;
+    }
+  }
+
+  private async stream(conversationId: string, text: string, request: unknown): Promise<Response> {
+    const question: ModelMessage = { role: 'user', content: text };
+    const history = await this.conversationsService.history(conversationId);
+    const answer = this.ai.streamText({
+      label: 'chat',
+      // Built per message: "today" moves on, in Korea.
+      instructions: buildInstructions(new Date()),
+      messages: [...history, question],
+      tools: ALL_TOOLS,
+      // The agent functions run as the user who sent the request.
+      caller: { request },
+      abortSignal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+    });
+
+    // When the call ends, the whole turn is saved; when it fails or is cancelled, none of it is.
+    const settled = answer.responseMessages
+      .then(
+        (added) => this.conversationsService.saveTurn(conversationId, [question, ...added]),
+        () => this.conversationsService.release(conversationId),
+      )
+      .catch((error: unknown) => this.logger.error(`Could not save the turn of ${conversationId}`, error));
+
+    const response = answer.toUIMessageStreamResponse({
+      errorText: (error) =>
+        error instanceof AiModelError ? '비서를 지금 쓸 수 없습니다. 잠시 뒤에 다시 시도해 주세요.' : '문제가 생겼습니다.',
+    });
+    // The stream ends once the turn is saved, so the client's next message finds it in the history.
+    const body = response.body!.pipeThrough(new TransformStream({ flush: () => settled }));
+    return new Response(body, response);
+  }
+}

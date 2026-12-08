@@ -1,14 +1,25 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
+import type { NodeRequest } from '@nestjs/platform-node';
 import { z } from 'zod';
-import { createConversationSchema, type CreateConversationDto } from './chat.schemas.js';
+import { ChatThrottlerGuard } from './chat-throttler.guard.js';
+import {
+  createConversationSchema,
+  sendMessageSchema,
+  type CreateConversationDto,
+  type SendMessageDto,
+} from './chat.schemas.js';
+import { ChatService } from './chat.service.js';
 import { ConversationsService } from './conversations.service.js';
 
 const conversationId = { schema: z.uuid() };
 
 @Controller('conversations')
 export class ChatController {
-  constructor(private readonly conversationsService: ConversationsService) {}
+  constructor(
+    private readonly conversationsService: ConversationsService,
+    private readonly chatService: ChatService,
+  ) {}
 
   @Post()
   create(@CurrentUser('id') userId: string, @Body({ schema: createConversationSchema }) dto: CreateConversationDto) {
@@ -29,5 +40,17 @@ export class ChatController {
   @HttpCode(204)
   remove(@CurrentUser('id') userId: string, @Param('id', conversationId) id: string) {
     return this.conversationsService.remove(userId, id);
+  }
+
+  // Answers with a stream of server-sent events, which Nest sends as the model writes them.
+  @Post(':id/messages')
+  @UseGuards(ChatThrottlerGuard)
+  send(
+    @CurrentUser('id') userId: string,
+    @Param('id', conversationId) id: string,
+    @Body({ schema: sendMessageSchema }) { text }: SendMessageDto,
+    @Req() request: NodeRequest,
+  ) {
+    return this.chatService.answer(userId, id, text, request);
   }
 }

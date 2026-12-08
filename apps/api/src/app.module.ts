@@ -62,7 +62,8 @@ import { WorkoutsModule } from './workouts/workouts.module.js';
       // Per IP address, on every route. The tutorial's 100 is too few: every request comes from the web
       // server's one address, and the home screen makes several at once.
       { name: 'default', ttl: minutes(1), limit: 300 },
-      // Per user, on the chat route: counted by a guard on that route, once the user is known.
+      // Per user, on POST /conversations/:id/messages only: ChatThrottlerGuard, bound to that route, counts it after
+      // authentication. The global ThrottlerGuard runs before authentication, finds no user and skips it (skipIf).
       {
         name: 'chat',
         ttl: hours(1),
