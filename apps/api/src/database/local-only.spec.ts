@@ -67,6 +67,8 @@ describe('assertTestDatabase', () => {
     'postgres://u:p@localhost:5432',
     // The database name in the query is overridden by node-postgres with the path's: still `assistant`.
     'postgres://u:p@localhost:5432/assistant?database=assistant_test',
+    // A path node-postgres can't decode.
+    'postgres://u:p@localhost:5432/%E0_test',
   ])('테스트용 이름이 아니면 거부한다: %s', (url) => {
     expect(() => assertTestDatabase(url)).toThrow('테스트 DB 전용');
   });

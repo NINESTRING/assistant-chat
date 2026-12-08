@@ -38,7 +38,12 @@ export function assertLocalDatabase(url: string): void {
 export function assertTestDatabase(url: string): void {
   assertLocalDatabase(url);
   // As node-postgres reads it: the path names the database, over a `database` in the query.
-  const name = decodeURI(new URL(url).pathname.slice(1));
+  let name: string;
+  try {
+    name = decodeURI(new URL(url).pathname.slice(1));
+  } catch {
+    name = '';
+  }
   if (!(name.endsWith('_test') || name.startsWith('assistant_migrations_'))) {
     throw new Error('테스트 DB 전용: 데이터베이스 이름이 _test로 끝나야 합니다.');
   }
