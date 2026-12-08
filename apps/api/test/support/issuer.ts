@@ -7,8 +7,8 @@ export interface TestIssuer {
   issuer: string;
   jwksUrl: string;
   audience: string;
-  /** 기본은 유효한 토큰. 덮어쓸 수 있다: sub, iss, aud, exp(초), typ. */
-  token(overrides?: { sub?: string; iss?: string; aud?: string; exp?: number; typ?: string }): Promise<string>;
+  /** 기본은 유효한 토큰. 덮어쓸 수 있다: sub(`null`이면 sub 없는 토큰), iss, aud, exp(초), typ. */
+  token(overrides?: { sub?: string | null; iss?: string; aud?: string; exp?: number; typ?: string }): Promise<string>;
   /** 다른 키로 서명한 토큰. */
   forged(sub?: string): Promise<string>;
   close(): Promise<void>;
@@ -48,7 +48,7 @@ export async function startIssuer(): Promise<TestIssuer> {
       ttl: TTL_SECONDS * 1000,
       // JwtSigner sets `exp` to iat + ttl, so an `exp` override moves its clock instead.
       ...(o.exp !== undefined && { now: () => (o.exp! - TTL_SECONDS) * 1000 }),
-    }).sign({ sub: o.sub ?? 'user-1' });
+    }).sign(o.sub === null ? {} : { sub: o.sub ?? 'user-1' });
 
   return {
     issuer,

@@ -7,7 +7,7 @@
 // Run with `pnpm --filter api dev:token`. Node runs this file as is (type stripping): erasable syntax only.
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 
@@ -118,18 +118,25 @@ if (!tokenRes.ok || !body.access_token) {
   fail(`토큰 교환 실패: HTTP ${tokenRes.status} ${body.error ?? ''}`.trim());
 }
 
-await writeFile(tokenFile, body.access_token, { mode: 0o600 });
-// `mode` applies only when the file is created: tighten a file left by an earlier run too.
-await chmod(tokenFile, 0o600);
-
-// Not verified here, only read for display: the API verifies the token on every request.
+// Not verified here, only read for display and to refuse a token the API would refuse: the API verifies the token
+// on every request.
 let claims: { sub?: string; exp?: number } = {};
 try {
   claims = JSON.parse(Buffer.from(body.access_token.split('.')[1] ?? '', 'base64url').toString());
 } catch {
   // A SyntaxError quotes its input: say nothing of the token beyond that it is not a JWT.
-  fail(`${tokenFile}에 저장했지만 JWT가 아니라 sub를 읽지 못했습니다.`);
+  fail('발급받은 토큰이 JWT가 아니라 sub를 읽지 못했습니다. 저장하지 않았습니다.');
 }
+if (typeof claims?.sub !== 'string' || claims.sub === '') {
+  // The API takes the owner from `sub` and answers 401 without it.
+  fail('발급받은 토큰에 sub가 없습니다. 저장하지 않았습니다. provider의 Subject mode를 확인하세요.');
+}
+
+// A new file each time, created with 0600 and refused if it is there (`wx`): a token never sits, even for a moment,
+// in a file an earlier run or something else left with looser permissions.
+await rm(tokenFile, { force: true });
+await writeFile(tokenFile, body.access_token, { mode: 0o600, flag: 'wx' });
+
 const expires = claims.exp ? new Date(claims.exp * 1000) : undefined;
 console.log(`저장했습니다: ${tokenFile}`);
 console.log(`sub: ${claims.sub}`);

@@ -42,6 +42,7 @@ describe('Auth (e2e)', () => {
 
   it('유효한 토큰이면 sub가 주인이다', async () => {
     const res = await get('/me', bearer(await issuer.token({ sub: 'user-abc' })));
+    expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ id: 'user-abc' });
   });
 
@@ -51,8 +52,14 @@ describe('Auth (e2e)', () => {
     ['다른 발급자', () => issuer.token({ iss: 'https://other.test/' })],
     ['다른 대상', () => issuer.token({ aud: 'assistant-mcp' })],
     ['다른 typ', () => issuer.token({ typ: 'at+jwt' })],
+    // Signed by the issuer and otherwise valid, but naming no owner.
+    ['sub 없는', () => issuer.token({ sub: null })],
   ])('%s 토큰은 401', async (_name, make) => {
     expect((await get('/me', bearer(await make()))).statusCode).toBe(401);
+  });
+
+  it('Bearer가 아닌 Authorization은 401', async () => {
+    expect((await get('/me', { authorization: 'Basic x' })).statusCode).toBe(401);
   });
 
   it('시계가 30초 어긋난 만료는 받아 준다', async () => {
