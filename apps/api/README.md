@@ -66,7 +66,7 @@ pnpm --filter api test        # 단위 테스트(DB 불필요)
 TEST_DATABASE_URL=postgres://postgres:assistant@localhost:5432/assistant_test pnpm --filter api test:e2e
 ```
 
-`TEST_DATABASE_URL`이 없으면 서버가 필요한 e2e 스펙은 건너뛴다(통과가 아니라 skip이다. 건너뛴 개수를 확인한다). `test:e2e`는 파일을 병렬로 돌리지 않는다.
+`TEST_DATABASE_URL`이 없으면 서버가 필요한 e2e 스펙은 건너뛴다(통과가 아니라 skip이다. 건너뛴 개수를 확인한다). e2e는 테이블을 모두 비우므로 `TEST_DATABASE_URL`은 이 컴퓨터(`localhost`, `127.0.0.1`, `[::1]`)의 `postgres://`·`postgresql://` 주소이고 DB 이름이 `_test`로 끝나야 한다(localhost로 포워딩한 운영 DB를 막는다). 스펙 파일들이 한 DB를 같이 쓰므로 `vitest.config.e2e.ts`가 파일을 병렬로 돌리지 않는다.
 
 ## HTTP 표면
 

@@ -12,7 +12,7 @@
     "start:prod": "node dist/main",
     "typecheck": "tsc -p tsconfig.check.json",
     "test": "vitest run",
-    "test:e2e": "vitest run --config ./vitest.config.e2e.ts --no-file-parallelism",
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "dev:token": "node scripts/dev-token.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "nest build && node dist/migrate.js",

@@ -8,7 +8,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import { conversations, messages, MIGRATIONS } from '../../src/database/chat.schema.js';
 import { diaryEntries, merchantCategories, schedules, transactions, workouts } from '../../src/database/domain.schema.js';
-import { assertLocalDatabase } from '../../src/database/local-only.js';
+import { assertTestDatabase } from '../../src/database/local-only.js';
 import { bearer, startIssuer, type TestIssuer } from './issuer.js';
 
 export const DOMAIN_MIGRATIONS = `${import.meta.dirname}/../fixtures/domain-migrations`;
@@ -55,15 +55,16 @@ export interface TestApp {
  * TEST_DATABASE_URL의 DB에 도메인 픽스처와 chat 마이그레이션을 적용하고, 모든 테이블을 비운 뒤 앱을 띄운다.
  *
  * A real PostgreSQL behind a pool, and a real server on a random port: the chat tests race two messages, read
- * answers chunk by chunk and hang up mid-answer. Refuses a TEST_DATABASE_URL that isn't on this machine,
- * since it empties every table. The specs that call it skip themselves when TEST_DATABASE_URL isn't set.
+ * answers chunk by chunk and hang up mid-answer. Refuses a TEST_DATABASE_URL that isn't on this machine or
+ * whose database isn't named `…_test`, since it empties every table: a production database forwarded to
+ * localhost is on this machine too. The specs that call it skip themselves when TEST_DATABASE_URL isn't set.
  */
 export async function startTestApp(): Promise<TestApp> {
   const url = process.env.TEST_DATABASE_URL;
   if (!url) {
     throw new Error('startTestApp(): TEST_DATABASE_URL이 없습니다.');
   }
-  assertLocalDatabase(url);
+  assertTestDatabase(url);
 
   const pool = new Pool({ connectionString: url, max: 10 });
   const db = drizzle({ client: pool });
