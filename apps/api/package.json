@@ -10,7 +10,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.check.json",
     "test": "vitest run",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts --no-file-parallelism",
     "dev:token": "node scripts/dev-token.ts"

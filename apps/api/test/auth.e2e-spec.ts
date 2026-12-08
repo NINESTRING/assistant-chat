@@ -1,10 +1,13 @@
+import { getDrizzleToken } from '@nestjs/drizzle';
 import { NodeAdapter, type NestNodeApplication } from '@nestjs/platform-node';
 import { Test } from '@nestjs/testing';
+import { createDomainDb } from './support/pglite.js';
 import { bearer, startIssuer, type TestIssuer } from './support/issuer.js';
 
 describe('Auth (e2e)', () => {
   let issuer: TestIssuer;
   let app: NestNodeApplication;
+  let closeDb: () => Promise<void>;
 
   const get = (url: string, headers: Record<string, string> = {}) => app.inject({ method: 'GET', url, headers });
 
@@ -17,7 +20,12 @@ describe('Auth (e2e)', () => {
     process.env.OIDC_TOKEN_TYPE = 'JWT';
     // ConfigModule reads the environment when app.module is imported, so only now.
     const { AppModule } = await import('../src/app.module.js');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const { db, close } = await createDomainDb();
+    closeDb = close;
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(getDrizzleToken())
+      .useValue(db)
+      .compile();
     app = moduleRef.createNestApplication<NestNodeApplication>(new NodeAdapter());
     await app.init();
   });
@@ -25,6 +33,7 @@ describe('Auth (e2e)', () => {
   afterAll(async () => {
     await app?.close();
     await issuer?.close();
+    await closeDb?.();
   });
 
   it('토큰이 없으면 401', async () => {
