@@ -5,6 +5,5 @@ import { ConversationsService } from './conversations.service.js';
 @Module({
   controllers: [ChatController],
   providers: [ConversationsService],
-  exports: [ConversationsService],
 })
 export class ChatModule {}

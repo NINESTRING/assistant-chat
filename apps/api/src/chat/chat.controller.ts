@@ -4,30 +4,30 @@ import { z } from 'zod';
 import { createConversationSchema, type CreateConversationDto } from './chat.schemas.js';
 import { ConversationsService } from './conversations.service.js';
 
-const idSchema = z.uuid();
+const conversationId = { schema: z.uuid() };
 
 @Controller('conversations')
 export class ChatController {
-  constructor(private readonly conversations: ConversationsService) {}
+  constructor(private readonly conversationsService: ConversationsService) {}
 
   @Post()
-  create(@CurrentUser('id') ownerId: string, @Body({ schema: createConversationSchema }) body: CreateConversationDto) {
-    return this.conversations.create(ownerId, body.title);
+  create(@CurrentUser('id') userId: string, @Body({ schema: createConversationSchema }) dto: CreateConversationDto) {
+    return this.conversationsService.create(userId, dto.title);
   }
 
   @Get()
-  findAll(@CurrentUser('id') ownerId: string) {
-    return this.conversations.findAll(ownerId);
+  findAll(@CurrentUser('id') userId: string) {
+    return this.conversationsService.findAll(userId);
   }
 
   @Get(':id')
-  findOne(@CurrentUser('id') ownerId: string, @Param('id', { schema: idSchema }) id: string) {
-    return this.conversations.findOne(ownerId, id);
+  findOne(@CurrentUser('id') userId: string, @Param('id', conversationId) id: string) {
+    return this.conversationsService.findOne(userId, id);
   }
 
   @Delete(':id')
   @HttpCode(204)
-  remove(@CurrentUser('id') ownerId: string, @Param('id', { schema: idSchema }) id: string) {
-    return this.conversations.remove(ownerId, id);
+  remove(@CurrentUser('id') userId: string, @Param('id', conversationId) id: string) {
+    return this.conversationsService.remove(userId, id);
   }
 }
