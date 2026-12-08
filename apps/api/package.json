@@ -13,7 +13,10 @@
     "typecheck": "tsc -p tsconfig.check.json",
     "test": "vitest run",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts --no-file-parallelism",
-    "dev:token": "node scripts/dev-token.ts"
+    "dev:token": "node scripts/dev-token.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "nest build && node dist/migrate.js",
+    "db:setup-local": "node scripts/setup-local-db.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.115",
