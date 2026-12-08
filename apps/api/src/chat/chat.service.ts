@@ -5,6 +5,7 @@ import { ANSWER_TIMEOUT_MS, ConversationsService } from './conversations.service
 import { buildInstructions } from './instructions.js';
 import { describeError } from './safe-error.js';
 import { ALL_TOOLS } from './tools.js';
+import { attachTurnLog } from './turn-log.js';
 
 @Injectable()
 export class ChatService {
@@ -54,6 +55,9 @@ export class ChatService {
   private async stream(conversationId: string, text: string, request: unknown): Promise<Response> {
     const question: ModelMessage = { role: 'user', content: text };
     const history = await this.conversationsService.history(conversationId);
+    // TurnLogInterceptor records each agent function call of this answer here, as it ends: the request is the one
+    // `caller` hands the calls.
+    const log = attachTurnLog(request);
     const answer = this.ai.streamText({
       label: 'chat',
       // Built per message: "today" moves on, in Korea.
@@ -65,10 +69,13 @@ export class ChatService {
       abortSignal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
     });
 
-    // When the call ends, the whole turn is saved; when it fails or is cancelled, none of it is. Never rejects.
+    // When the call ends, the whole turn is saved. When it fails or is cancelled, what its tools did is: the tools that
+    // write (add-schedule, write-diary) have no key to dedupe on, and a message sent again would run them again. With
+    // no tool run, nothing is. Never rejects.
     const settled = answer.responseMessages.then(
       (added) => this.saveTurn(conversationId, [question, ...added]),
-      () => this.release(conversationId),
+      // The log is read now: a call that ends after this isn't kept (see TurnLogInterceptor).
+      () => (log.size > 0 ? this.saveTurn(conversationId, [question, ...log.toMessages()]) : this.release(conversationId)),
     );
 
     const response = answer.toUIMessageStreamResponse({
