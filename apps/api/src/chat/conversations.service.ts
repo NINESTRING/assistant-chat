@@ -4,6 +4,7 @@ import type { ModelMessage } from 'ai';
 import { and, asc, desc, eq, exists, isNull, lt, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { conversations, messages, type Conversation } from '../database/chat.schema.js';
+import { stripNul } from './sanitize.js';
 
 /**
  * The most an answer may take, tools included: then its call is aborted, and the conversation freed.
@@ -111,7 +112,8 @@ export class ConversationsService {
 
   /**
    * Saves a whole turn, the question and everything the call added, and frees the owner's conversation. Throws, and
-   * saves nothing, when the conversation isn't the owner's.
+   * saves nothing, when the conversation isn't the owner's. Every turn goes through here: an answer's, and the tool
+   * calls of one cut short (`TurnLog`).
    */
   async saveTurn(ownerId: string, id: string, turn: ModelMessage[]): Promise<void> {
     await this.db.transaction(async (tx) => {
@@ -126,10 +128,12 @@ export class ConversationsService {
       if (freed.length === 0) {
         notFound();
       }
-      // One statement for the turn: its messages are stored together, in order, or not at all.
+      // One statement for the turn: its messages are stored together, in order, or not at all. Without its NULs, which
+      // jsonb refuses: a model's answer or a tool's result may hold one, and the turn, with the writes its tools made,
+      // would be lost.
       await tx
         .insert(messages)
-        .values(turn.map((content) => ({ conversationId: id, content, tokens: estimateTokens(content) })));
+        .values(stripNul(turn).map((content) => ({ conversationId: id, content, tokens: estimateTokens(content) })));
     });
   }
 

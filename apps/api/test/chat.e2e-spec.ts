@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { providerError } from '@nestjs/ai/testing';
 import { eq, sql } from 'drizzle-orm';
 import ts from 'typescript';
+import { ConversationsService } from '../src/chat/conversations.service.js';
 import { conversations } from '../src/database/chat.schema.js';
 import { DiaryService } from '../src/diary/diary.service.js';
 import { formatKst } from '../src/schedules/kst.js';
@@ -348,8 +349,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('답변 스트리밍 (e2e)', () 
   it('턴 저장이 실패해도 대화를 풀고, 로그에 내용을 남기지 않는다', async () => {
     const { headers, id } = await owner('save-fails');
     const question = '저장되지-않을-질문-표식';
-    // The answer has a NUL, which PostgreSQL's jsonb refuses: saving the turn fails in the database itself.
-    t.model.reply('널\u0000문자가 든 답');
+    t.model.reply('저장되지-않을-답-표식');
+    // Saving the turn fails as a database would: an error whose message carries the turn's text, and a SQLSTATE.
+    const saveTurn = vi
+      .spyOn(t.app.get(ConversationsService), 'saveTurn')
+      .mockRejectedValueOnce(Object.assign(new Error(`boom ${question}`), { code: '22P05' }));
     const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     try {
       const response = await send(headers, id, question);
@@ -370,10 +374,34 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('답변 스트리밍 (e2e)', () 
       expect(lines).toContain(id);
       expect(lines).toMatch(/\(22P05\)/);
       expect(lines).not.toContain(question);
-      expect(lines).not.toContain('문자가 든 답');
+      expect(lines).not.toContain('저장되지-않을-답-표식');
+      expect(saveTurn).toHaveBeenCalledTimes(2);
     } finally {
       logged.mockRestore();
+      saveTurn.mockRestore();
     }
+  });
+
+  it('답이나 Tool 결과에 NUL이 있어도 턴을 저장한다', async () => {
+    const { headers, id } = await owner('nul-answer');
+    t.model.reply(
+      { toolCalls: [{ name: 'write-diary', input: { date: '2026-12-09', content: 'NUL 테스트 일기', tags: [] } }] },
+      // PostgreSQL's jsonb refuses a NUL: unless it is removed, the turn is lost with the write it made.
+      '일기를\u0000썼어요.',
+    );
+
+    const chunks = await readAll(await send(headers, id, '일기 써 줘'));
+    expect(chunks.at(-1)).toEqual({ type: 'finish', finishReason: 'stop' });
+
+    const saved = await read(headers, id);
+    expect(saved.answeringUntil).toBeNull();
+    expect(saved.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    expect(JSON.stringify(saved.messages[3].content)).toContain('일기를썼어요.');
+    expect(JSON.stringify(saved.messages)).not.toContain('\\u0000');
+    // The tool ran once: nothing was lost that a message sent again would write again.
+    expect(await t.app.get(DiaryService).search('nul-answer', { limit: 10 })).toEqual([
+      expect.objectContaining({ content: 'NUL 테스트 일기' }),
+    ]);
   });
 
   describe('메시지 검증', () => {
