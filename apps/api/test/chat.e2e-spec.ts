@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { Logger } from '@nestjs/common';
 import { providerError } from '@nestjs/ai/testing';
 import { eq, sql } from 'drizzle-orm';
 import ts from 'typescript';
 import { conversations } from '../src/database/chat.schema.js';
 import { DiaryService } from '../src/diary/diary.service.js';
 import { formatKst } from '../src/schedules/kst.js';
+import { SpendingService } from '../src/spending/spending.service.js';
 import { startTestApp, type TestApp } from './support/app.js';
 
 /** The MCP server whose analyze-month prompt the route serves (`assistant-mcp@ff7ce86`): compared where checked out. */
@@ -308,6 +310,72 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('답변 스트리밍 (e2e)', () 
     expect(saved.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
   });
 
+  it('Tool은 로그인한 사용자로만 실행된다', async () => {
+    const spending = t.app.get(SpendingService);
+    await spending.import('tools-b', [{ date: '2026-12-01', merchant: '스타벅스 강남점', amount: 4500, category: '카페·간식' }]);
+    const [bTransaction] = await spending.search('tools-b', { limit: 10 });
+    const { headers, id } = await owner('tools-a');
+    t.model.reply(
+      { toolCalls: [{ name: 'update-transaction', input: { id: bTransaction.id, memo: '바꿈', amount: 1 } }] },
+      { toolCalls: [{ name: 'delete-transaction', input: { id: bTransaction.id } }] },
+      { toolCalls: [{ name: 'write-diary', input: { date: '2026-12-08', content: 'a가 쓴 하루', tags: ['하루'] } }] },
+      '처리했어요.',
+    );
+
+    const chunks = await readAll(await send(headers, id, `${bTransaction.id}번 거래를 고치고 지운 뒤 일기 써 줘`));
+    expect(textOf(chunks)).toBe('처리했어요.');
+
+    // b's real transaction is as missing to a as one that doesn't exist.
+    const [, afterUpdate, afterDelete, afterWrite] = t.model.calls.slice(-4);
+    expect(afterUpdate.toolResults).toEqual([
+      expect.objectContaining({ toolName: 'update-transaction', output: `There is no transaction ${bTransaction.id}` }),
+    ]);
+    expect(afterDelete.toolResults).toEqual([
+      expect.objectContaining({ toolName: 'delete-transaction', output: `There is no transaction ${bTransaction.id}` }),
+    ]);
+    // b's transaction is still there, unchanged.
+    expect(await spending.search('tools-b', { limit: 10 })).toEqual([bTransaction]);
+
+    // What the write tool stored is a's, and b doesn't see it.
+    expect(afterWrite.toolResults).toEqual([
+      expect.objectContaining({ toolName: 'write-diary', output: expect.objectContaining({ content: 'a가 쓴 하루' }) }),
+    ]);
+    const diary = t.app.get(DiaryService);
+    expect(await diary.search('tools-a', { limit: 10 })).toEqual([expect.objectContaining({ content: 'a가 쓴 하루' })]);
+    expect(await diary.search('tools-b', { limit: 10 })).toEqual([]);
+  });
+
+  it('턴 저장이 실패해도 대화를 풀고, 로그에 내용을 남기지 않는다', async () => {
+    const { headers, id } = await owner('save-fails');
+    const question = '저장되지-않을-질문-표식';
+    // The answer has a NUL, which PostgreSQL's jsonb refuses: saving the turn fails in the database itself.
+    t.model.reply('널\u0000문자가 든 답');
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const response = await send(headers, id, question);
+      expect(response.status).toBe(200);
+      const chunks = await readAll(response);
+      expect(chunks.at(-1)).toEqual({ type: 'finish', finishReason: 'stop' });
+
+      // The stream ended after the conversation was freed: nothing kept, and the next message is answered.
+      expect(await read(headers, id)).toMatchObject({ answeringUntil: null, messages: [] });
+      t.model.reply('다시 할게요.');
+      const next = await send(headers, id, '다시');
+      expect(next.status).toBe(200);
+      expect(textOf(await readAll(next))).toBe('다시 할게요.');
+
+      // The failure was logged by its kind and code only.
+      expect(logged).toHaveBeenCalled();
+      const lines = JSON.stringify(logged.mock.calls);
+      expect(lines).toContain(id);
+      expect(lines).toMatch(/\(22P05\)/);
+      expect(lines).not.toContain(question);
+      expect(lines).not.toContain('문자가 든 답');
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   describe('메시지 검증', () => {
     let headers: Headers;
     let id: string;
@@ -339,6 +407,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('답변 스트리밍 (e2e)', () 
       const res = await send(headers, id, '   \n ');
       expect(res.status).toBe(400);
       await res.arrayBuffer();
+      expect(t.model.calls).toHaveLength(callsBefore);
+    });
+
+    it('NUL 문자가 든 메시지는 400', async () => {
+      const callsBefore = t.model.calls.length;
+      const res = await send(headers, id, '안녕\u0000하세요');
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain('메시지에 사용할 수 없는 문자(NUL)가 들어 있습니다');
       expect(t.model.calls).toHaveLength(callsBefore);
     });
 

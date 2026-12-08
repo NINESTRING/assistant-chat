@@ -3,6 +3,7 @@ import { AiModelError, AiService } from '@nestjs/ai';
 import type { ModelMessage } from 'ai';
 import { ANSWER_TIMEOUT_MS, ConversationsService } from './conversations.service.js';
 import { buildInstructions } from './instructions.js';
+import { describeError } from './safe-error.js';
 import { ALL_TOOLS } from './tools.js';
 
 @Injectable()
@@ -21,8 +22,32 @@ export class ChatService {
     try {
       return await this.stream(conversationId, text, request);
     } catch (error) {
-      await this.conversationsService.release(conversationId);
+      await this.release(conversationId);
       throw error;
+    }
+  }
+
+  /**
+   * Saves the turn, or frees the conversation when that fails. The tutorial only logs the failure, which leaves the
+   * conversation claimed, answering 409, until the claim runs out (ANSWER_TIMEOUT_MS): the turn is lost either way,
+   * and the user must be able to send it again at once.
+   */
+  private async saveTurn(conversationId: string, turn: ModelMessage[]): Promise<void> {
+    try {
+      await this.conversationsService.saveTurn(conversationId, turn);
+    } catch (error) {
+      // Kind and code only: the failed insert's message and cause carry the turn's text.
+      this.logger.error(`Could not save the turn of ${conversationId}: ${describeError(error)}`);
+      await this.release(conversationId);
+    }
+  }
+
+  /** Frees the conversation. Never rejects: a claim that can't be freed runs out by itself. */
+  private async release(conversationId: string): Promise<void> {
+    try {
+      await this.conversationsService.release(conversationId);
+    } catch (error) {
+      this.logger.error(`Could not free ${conversationId}: ${describeError(error)}`);
     }
   }
 
@@ -40,13 +65,11 @@ export class ChatService {
       abortSignal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
     });
 
-    // When the call ends, the whole turn is saved; when it fails or is cancelled, none of it is.
-    const settled = answer.responseMessages
-      .then(
-        (added) => this.conversationsService.saveTurn(conversationId, [question, ...added]),
-        () => this.conversationsService.release(conversationId),
-      )
-      .catch((error: unknown) => this.logger.error(`Could not save the turn of ${conversationId}`, error));
+    // When the call ends, the whole turn is saved; when it fails or is cancelled, none of it is. Never rejects.
+    const settled = answer.responseMessages.then(
+      (added) => this.saveTurn(conversationId, [question, ...added]),
+      () => this.release(conversationId),
+    );
 
     const response = answer.toUIMessageStreamResponse({
       errorText: (error) =>
