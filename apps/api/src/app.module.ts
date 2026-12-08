@@ -9,6 +9,7 @@ import { ThrottlerGuard, ThrottlerModule, hours, minutes } from '@nestjs/throttl
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { AuthModule } from './auth/auth.module.js';
 import { envSchema, type Env } from './config.js';
+import { ChatModule } from './chat/chat.module.js';
 import { DiaryModule } from './diary/diary.module.js';
 import { HealthController } from './health/health.controller.js';
 import { SchedulesModule } from './schedules/schedules.module.js';
@@ -75,6 +76,7 @@ import { WorkoutsModule } from './workouts/workouts.module.js';
     DiaryModule,
     WorkoutsModule,
     SchedulesModule,
+    ChatModule,
   ],
   controllers: [HealthController],
   providers: [
