@@ -1,0 +1,10 @@
+{
+  "name": "assistant-chat",
+  "version": "0.0.1",
+  "private": true,
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.18"
+  }
+}

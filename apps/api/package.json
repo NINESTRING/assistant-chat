@@ -1,0 +1,47 @@
+{
+  "name": "api",
+  "version": "0.0.1",
+  "description": "assistant-chat API (NestJS)",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:prod": "node dist/main",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts --no-file-parallelism"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@nestjs/ai": "^1.0.0",
+    "@nestjs/authentication": "^0.1.8",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/drizzle": "^0.0.2",
+    "@nestjs/platform-node": "^12.6.3",
+    "@nestjs/resilience": "^1.0.0",
+    "@nestjs/throttler": "^6.8.0",
+    "ai": "^7.1.1",
+    "drizzle-orm": "^1.0.0-rc.6",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.17",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/schematics": "^12.0.17",
+    "@nestjs/testing": "^12.6.3",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^1.0.0-rc.6",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

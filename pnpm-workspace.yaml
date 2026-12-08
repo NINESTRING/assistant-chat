@@ -1,0 +1,11 @@
+packages:
+  - 'apps/*'
+# esbuild (drizzle-kit dependency) postinstall is not needed: its binary comes from a platform package.
+allowBuilds:
+  esbuild: false
+minimumReleaseAgeExclude:
+  - '@nestjs/platform-node@12.6.2'
+  - '@nestjs/testing@12.6.2'
+  - '@vitest/mocker@5.1.2'
+  - vitest@5.1.2
+  - '@vitest/spy@5.1.2'
