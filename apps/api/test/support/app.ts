@@ -17,6 +17,29 @@ export const CHAT_MIGRATIONS = `${import.meta.dirname}/../../drizzle`;
 /** Every table the tests write to, emptied before each app starts. */
 const TABLES = [transactions, merchantCategories, diaryEntries, workouts, schedules, conversations, messages];
 
+/**
+ * One issuer for every app of a spec file. ConfigModule validates and keeps the environment when app.module is
+ * first imported, and ES modules are evaluated once per file, so every later app of the file still trusts the
+ * first app's issuer (OIDC_ISSUER, OIDC_JWKS_URL): a second issuer, on another port, would never be asked.
+ * Closed after the file's last test, by the hook below.
+ */
+let sharedIssuer: Promise<TestIssuer> | undefined;
+
+// Registered when a spec imports this module, at the top level of that file: runs after all of its tests.
+afterAll(async () => {
+  const issuer = sharedIssuer;
+  sharedIssuer = undefined;
+  await (await issuer)?.close();
+});
+
+function testIssuer(): Promise<TestIssuer> {
+  sharedIssuer ??= startIssuer().catch((error: unknown) => {
+    sharedIssuer = undefined;
+    throw error;
+  });
+  return sharedIssuer;
+}
+
 export interface TestApp {
   app: NestNodeApplication;
   baseUrl: string;
@@ -44,7 +67,7 @@ export async function startTestApp(): Promise<TestApp> {
 
   const pool = new Pool({ connectionString: url, max: 10 });
   const db = drizzle({ client: pool });
-  const issuer = await startIssuer();
+  const issuer = await testIssuer();
   const closePool = () => (pool.ended || pool.ending ? Promise.resolve() : pool.end());
   try {
     // The domain tables as assistant-mcp creates them (drizzle's default log table), then this project's.
@@ -79,12 +102,11 @@ export async function startTestApp(): Promise<TestApp> {
         await app.close();
         // The Drizzle module may already have ended it on shutdown.
         await closePool();
-        await issuer.close();
+        // The issuer stays up for the file's next app (see sharedIssuer).
       },
     };
   } catch (error) {
     await closePool();
-    await issuer.close();
     throw error;
   }
 }

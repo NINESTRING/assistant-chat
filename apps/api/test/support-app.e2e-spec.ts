@@ -33,6 +33,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('startTestApp (e2e)', () => {
     const t = await startTestApp();
     try {
       expect(await countConversations(t)).toBe(0);
+      // A token from this app's issuer, not the first one's.
+      const me = await fetch(`${t.baseUrl}/me`, { headers: await t.as('user-y') });
+      expect(me.status).toBe(200);
+      expect(await me.json()).toEqual({ id: 'user-y' });
     } finally {
       await t.close();
     }
