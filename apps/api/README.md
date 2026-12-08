@@ -18,12 +18,12 @@
    DATABASE_URL=postgres://postgres:assistant@localhost:5432/assistant pnpm --filter api db:setup-local
    ```
 
-3. `apps/api/.env.example`을 `apps/api/.env`로 복사하고 빈 값(`OIDC_*`, `ANTHROPIC_API_KEY`)을 채운다. API 키 없이 보려면 `AI_MODEL=fake`.
+3. `apps/api/.env.example`을 `apps/api/.env`로 복사하고 빈 값(`OIDC_*`, `ANTHROPIC_API_KEY`)을 채운다. API 키 없이 보려면 `AI_MODEL=fake`로 바꾸고 `ANTHROPIC_API_KEY=`는 비워 둔 채로 둬도 된다.
 4. `pnpm --filter api start:dev` (감시 모드). 한 번만 띄우려면 `pnpm --filter api start`, 빌드 결과로는 `pnpm --filter api build` 뒤 `start:prod`.
 
 ## 환경변수
 
-`src/config.ts`의 `envSchema`가 시작할 때 검증한다. 틀리면 서버가 뜨지 않고 이유를 한 줄로 알려준다.
+`src/config.ts`의 `envSchema`가 시작할 때 검증한다. 틀리면 서버가 뜨지 않고 이유를 한 줄로 알려준다. `.env`에서 값 없이 비워 둔 `OIDC_TOKEN_TYPE=`, `ANTHROPIC_API_KEY=`는 그 줄이 없는 것과 같다(기본값을 쓰거나 없는 것으로 본다).
 
 | 이름 | 필수 / 기본값 | 뜻 |
 | --- | --- | --- |
@@ -33,9 +33,9 @@
 | `OIDC_ISSUER` | 필수 | 토큰의 `iss`와 같은 issuer URL. |
 | `OIDC_JWKS_URL` | 필수 | 서명 키 주소(`jwks_uri`). |
 | `OIDC_AUDIENCE` | 필수 | 토큰의 `aud`. |
-| `OIDC_TOKEN_TYPE` | `at+jwt` | 토큰의 `typ` 헤더. 기본값에서 바꾼 값: Authentik은 `JWT`를 보내므로 `JWT`로 둔다. |
+| `OIDC_TOKEN_TYPE` | `at+jwt` (비우면 기본값) | 토큰의 `typ` 헤더. 기본값에서 바꾼 값: Authentik은 `JWT`를 보내므로 `JWT`로 둔다. |
 | `AI_MODEL` | `claude-opus-5-5` | Anthropic 모델 id, 또는 대본 모델 `fake`(키 불필요, production 불가). |
-| `ANTHROPIC_API_KEY` | `AI_MODEL`이 `fake`가 아니면 필수 | Anthropic API 키. 값을 출력하거나 커밋하지 않는다. |
+| `ANTHROPIC_API_KEY` | `AI_MODEL`이 `fake`가 아니면 필수 (비우면 없는 것) | Anthropic API 키. 값을 출력하거나 커밋하지 않는다. |
 | `AI_MAX_OUTPUT_TOKENS` | `8000` | 모델 호출 한 번의 최대 출력 토큰, 1~16000. |
 | `OIDC_CLIENT_ID` | (스크립트 전용) 없으면 `OIDC_AUDIENCE` | `dev:token`만 읽는다. 서버는 읽지 않는다. 로그인에 쓰는 client id. |
 

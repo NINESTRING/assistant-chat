@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+/**
+ * A line left empty in .env, such as `ANTHROPIC_API_KEY=` of .env.example, means the same as no line:
+ * @nestjs/config passes it as ''.
+ */
+const unsetIfEmpty = (value: unknown) => (value === '' ? undefined : value);
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -12,10 +18,10 @@ export const envSchema = z
     // The tokens' `aud`.
     OIDC_AUDIENCE: z.string().min(1),
     // The `typ` header its access tokens carry: `at+jwt` (RFC 9068). Authentik sends `JWT`.
-    OIDC_TOKEN_TYPE: z.string().default('at+jwt'),
+    OIDC_TOKEN_TYPE: z.preprocess(unsetIfEmpty, z.string().min(1).default('at+jwt')),
     // An Anthropic model id, or `fake` for a scripted model that needs no API key.
     AI_MODEL: z.string().min(1).default('claude-opus-5-5'),
-    ANTHROPIC_API_KEY: z.string().min(1).optional(),
+    ANTHROPIC_API_KEY: z.preprocess(unsetIfEmpty, z.string().min(1).optional()),
     // The most output tokens of one model call. The tutorial's 1000 is too small: a card statement of
     // 50 lines has to fit in the arguments of one `import-transactions` call.
     AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1).max(16_000).default(8_000),
