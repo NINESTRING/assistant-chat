@@ -21,9 +21,9 @@ export class ChatService {
     // The owner's check: from here on, the conversation is known to be theirs, and claimed by this answer.
     await this.conversationsService.claim(ownerId, conversationId);
     try {
-      return await this.stream(conversationId, text, request);
+      return await this.stream(ownerId, conversationId, text, request);
     } catch (error) {
-      await this.release(conversationId);
+      await this.release(ownerId, conversationId);
       throw error;
     }
   }
@@ -33,28 +33,28 @@ export class ChatService {
    * conversation claimed, answering 409, until the claim runs out (ANSWER_TIMEOUT_MS): the turn is lost either way,
    * and the user must be able to send it again at once.
    */
-  private async saveTurn(conversationId: string, turn: ModelMessage[]): Promise<void> {
+  private async saveTurn(ownerId: string, conversationId: string, turn: ModelMessage[]): Promise<void> {
     try {
-      await this.conversationsService.saveTurn(conversationId, turn);
+      await this.conversationsService.saveTurn(ownerId, conversationId, turn);
     } catch (error) {
       // Kind and code only: the failed insert's message and cause carry the turn's text.
       this.logger.error(`Could not save the turn of ${conversationId}: ${describeError(error)}`);
-      await this.release(conversationId);
+      await this.release(ownerId, conversationId);
     }
   }
 
   /** Frees the conversation. Never rejects: a claim that can't be freed runs out by itself. */
-  private async release(conversationId: string): Promise<void> {
+  private async release(ownerId: string, conversationId: string): Promise<void> {
     try {
-      await this.conversationsService.release(conversationId);
+      await this.conversationsService.release(ownerId, conversationId);
     } catch (error) {
       this.logger.error(`Could not free ${conversationId}: ${describeError(error)}`);
     }
   }
 
-  private async stream(conversationId: string, text: string, request: unknown): Promise<Response> {
+  private async stream(ownerId: string, conversationId: string, text: string, request: unknown): Promise<Response> {
     const question: ModelMessage = { role: 'user', content: text };
-    const history = await this.conversationsService.history(conversationId);
+    const history = await this.conversationsService.history(ownerId, conversationId);
     // TurnLogInterceptor records each agent function call of this answer here, as it ends: the request is the one
     // `caller` hands the calls.
     const log = attachTurnLog(request);
@@ -73,9 +73,12 @@ export class ChatService {
     // write (add-schedule, write-diary) have no key to dedupe on, and a message sent again would run them again. With
     // no tool run, nothing is. Never rejects.
     const settled = answer.responseMessages.then(
-      (added) => this.saveTurn(conversationId, [question, ...added]),
+      (added) => this.saveTurn(ownerId, conversationId, [question, ...added]),
       // The log is read now: a call that ends after this isn't kept (see TurnLogInterceptor).
-      () => (log.size > 0 ? this.saveTurn(conversationId, [question, ...log.toMessages()]) : this.release(conversationId)),
+      () =>
+        log.size > 0
+          ? this.saveTurn(ownerId, conversationId, [question, ...log.toMessages()])
+          : this.release(ownerId, conversationId),
     );
 
     const response = answer.toUIMessageStreamResponse({

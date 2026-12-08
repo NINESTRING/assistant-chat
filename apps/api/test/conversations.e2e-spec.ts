@@ -1,3 +1,6 @@
+import { eq } from 'drizzle-orm';
+import { ConversationsService } from '../src/chat/conversations.service.js';
+import { conversations, messages } from '../src/database/chat.schema.js';
 import { startTestApp, type TestApp } from './support/app.js';
 
 interface ConversationBody {
@@ -79,5 +82,54 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('대화 CRUD (e2e)', () => {
   it('id가 uuid가 아니면 400이다', async () => {
     expect((await call('uuid-owner', 'GET', '/conversations/abc')).statusCode).toBe(400);
     expect((await call('uuid-owner', 'DELETE', '/conversations/abc')).statusCode).toBe(400);
+  });
+
+  describe('ConversationsService는 모든 쿼리에 주인 조건을 건다', () => {
+    /** a's conversation, claimed by an answer of a's, with one saved turn. */
+    async function claimedByA() {
+      const service = t.app.get(ConversationsService);
+      const { id } = await service.create('svc-a', '주인 a');
+      await service.claim('svc-a', id);
+      return { service, id };
+    }
+    const claimOf = async (id: string) =>
+      (await t.db.select({ until: conversations.answeringUntil }).from(conversations).where(eq(conversations.id, id)))[0]
+        .until;
+    const messagesOf = (id: string) => t.db.select().from(messages).where(eq(messages.conversationId, id));
+
+    it('history: 다른 주인에게는 빈 목록이다', async () => {
+      const { service, id } = await claimedByA();
+      await service.saveTurn('svc-a', id, [
+        { role: 'user', content: 'a의 질문' },
+        { role: 'assistant', content: 'a의 답' },
+      ]);
+
+      expect(await service.history('svc-b', id)).toEqual([]);
+      expect(await service.history('svc-a', id)).toHaveLength(2);
+      // findOne's messages: only through a's conversation.
+      await expect(service.findOne('svc-b', id)).rejects.toThrow('대화를 찾을 수 없습니다');
+      expect((await service.findOne('svc-a', id)).messages).toHaveLength(2);
+    });
+
+    it('saveTurn: 다른 주인의 대화에는 아무것도 저장하지 않고 선점도 풀지 않는다', async () => {
+      const { service, id } = await claimedByA();
+
+      await expect(service.saveTurn('svc-b', id, [{ role: 'user', content: 'b가 끼워 넣은 말' }])).rejects.toThrow(
+        '대화를 찾을 수 없습니다',
+      );
+
+      expect(await messagesOf(id)).toEqual([]);
+      expect(await claimOf(id)).not.toBeNull();
+    });
+
+    it('release: 다른 주인은 선점을 풀지 못한다', async () => {
+      const { service, id } = await claimedByA();
+
+      await service.release('svc-b', id);
+
+      expect(await claimOf(id)).not.toBeNull();
+      await service.release('svc-a', id);
+      expect(await claimOf(id)).toBeNull();
+    });
   });
 });

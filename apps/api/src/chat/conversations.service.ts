@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import type { ModelMessage } from 'ai';
-import { and, asc, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, isNull, lt, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { conversations, messages, type Conversation } from '../database/chat.schema.js';
 
@@ -47,7 +47,7 @@ export class ConversationsService {
     const rows = await this.db
       .select({ content: messages.content, createdAt: messages.createdAt })
       .from(messages)
-      .where(eq(messages.conversationId, id))
+      .where(this.ownedMessages(ownerId, id))
       .orderBy(asc(messages.id));
     return { ...conversation, messages: rows.map(({ content, createdAt }) => ({ ...content, createdAt })) };
   }
@@ -85,15 +85,12 @@ export class ConversationsService {
     }
   }
 
-  /**
-   * The latest messages that fit the budget, starting at a question of the user.
-   * Takes no owner: call it only with an id this request has claimed with `claim()`.
-   */
-  async history(id: string): Promise<ModelMessage[]> {
+  /** The latest messages of the owner's conversation that fit the budget, starting at a question of the user. */
+  async history(ownerId: string, id: string): Promise<ModelMessage[]> {
     const rows = await this.db
       .select({ content: messages.content, tokens: messages.tokens })
       .from(messages)
-      .where(eq(messages.conversationId, id))
+      .where(this.ownedMessages(ownerId, id))
       .orderBy(desc(messages.id))
       .limit(200);
     const kept: ModelMessage[] = [];
@@ -113,32 +110,44 @@ export class ConversationsService {
   }
 
   /**
-   * Saves a whole turn, the question and everything the call added, and frees the conversation.
-   * Takes no owner: call it only with an id this request has claimed with `claim()`.
+   * Saves a whole turn, the question and everything the call added, and frees the owner's conversation. Throws, and
+   * saves nothing, when the conversation isn't the owner's.
    */
-  async saveTurn(id: string, turn: ModelMessage[]): Promise<void> {
+  async saveTurn(ownerId: string, id: string, turn: ModelMessage[]): Promise<void> {
     await this.db.transaction(async (tx) => {
+      // The owned update first: it also locks the conversation's row until the turn is in. When it matches no row,
+      // throwing rolls the transaction back before any message is written. (An `INSERT … SELECT … WHERE EXISTS`
+      // would check the owner too, but the turn would then be a statement that silently inserts nothing.)
+      const freed = await tx
+        .update(conversations)
+        .set({ answeringUntil: null, updatedAt: new Date() })
+        .where(this.owned(ownerId, id))
+        .returning({ id: conversations.id });
+      if (freed.length === 0) {
+        notFound();
+      }
       // One statement for the turn: its messages are stored together, in order, or not at all.
       await tx
         .insert(messages)
         .values(turn.map((content) => ({ conversationId: id, content, tokens: estimateTokens(content) })));
-      await tx
-        .update(conversations)
-        .set({ answeringUntil: null, updatedAt: new Date() })
-        .where(eq(conversations.id, id));
     });
   }
 
-  /**
-   * Frees the conversation after an answer that failed or was cancelled. Nothing of the turn is kept.
-   * Takes no owner: call it only with an id this request has claimed with `claim()`.
-   */
-  async release(id: string): Promise<void> {
-    await this.db.update(conversations).set({ answeringUntil: null }).where(eq(conversations.id, id));
+  /** Frees the owner's conversation after an answer that failed or was cancelled. Nothing of the turn is kept. */
+  async release(ownerId: string, id: string): Promise<void> {
+    await this.db.update(conversations).set({ answeringUntil: null }).where(this.owned(ownerId, id));
   }
 
   private owned(ownerId: string, id: string) {
     return and(eq(conversations.id, id), eq(conversations.ownerId, ownerId));
+  }
+
+  /** The messages of the conversation `id`, if it is the owner's. */
+  private ownedMessages(ownerId: string, id: string) {
+    return and(
+      eq(messages.conversationId, id),
+      exists(this.db.select({ id: conversations.id }).from(conversations).where(this.owned(ownerId, id))),
+    );
   }
 }
 
