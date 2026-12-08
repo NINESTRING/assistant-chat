@@ -52,11 +52,11 @@ Skip this for bug fixes and one- or two-line changes.
 
 I don't read every line of a change; I check what is hard to undo or does harm when wrong. When you finish a task, end your report with a short "Review" section that goes through each item below and says what the change does there, or "untouched". Quote the line or file, don't paraphrase it.
 
-1. Owner boundary: every new or changed service method takes the owner and puts it in the `WHERE` clause; every new tool requires the right scope (`<domain>:read` or `<domain>:write`), and a tool that writes doesn't run on a read scope.
+1. Owner boundary: every new or changed service method takes the owner and puts it in the `WHERE` clause; the owner comes only from the verified token's `sub`, read with `@CurrentUser('id')` in controllers and agent functions, never from model input or a request parameter.
 2. Migrations: paste the generated SQL. Call out `DROP`, a rename that drizzle generated as drop and add, a new `NOT NULL` or unique constraint on a table with rows, and anything else that loses or rejects existing data.
-3. MCP surface: new or changed tool names, descriptions, input schemas, prompts and the server `instructions`, as the model will read them. A rename or a removed field breaks clients: say so, and use `!` and `BREAKING CHANGE:` in the commit.
-4. Side effects: anything that sends (Telegram), deletes, or runs on a schedule. For scheduled work, say what happens on a retry, after a restart, and across time zones, and whether a message can be sent twice.
-5. Configuration and secrets: new or changed environment variables in `src/config.ts` and `.env.example`, new dependencies and why a Nest first-party package doesn't cover them, and anything that could log a token or personal data.
+3. Tool and API surface: new or changed agent function names, descriptions and input schemas as the model reads them (they must stay identical to assistant-mcp's tools), the chat instructions, and new or changed HTTP routes, query/body schemas and the SSE stream. A renamed route or a removed field breaks the web app: say so, and use `!` and `BREAKING CHANGE:` in the commit.
+4. Side effects: paid model provider calls, deletes, or anything that runs on a schedule (schedule reminders are sent by assistant-mcp, not this repo). For scheduled work, say what happens on a retry, after a restart, and across time zones, and whether something can run or be sent twice.
+5. Configuration and secrets: new or changed environment variables in `apps/api/src/config.ts` and `apps/api/.env.example`, new dependencies and why a Nest first-party package doesn't cover them, and anything that could log a token or personal data.
 6. Tests: list the test names you added or changed and the command you ran, with its output. Name the edge cases covered (empty input, date boundaries, another owner's data) and the ones that aren't.
 
 Typecheck, lint and tests are run, not reviewed: a change isn't done until they pass.
