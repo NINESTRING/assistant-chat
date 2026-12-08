@@ -56,7 +56,7 @@ pnpm --filter api dev:token
 curl -H "Authorization: Bearer $(cat apps/api/.dev-token)" localhost:3000/me
 ```
 
-`dev:token`은 브라우저에서 로그인(authorization code + PKCE)하고 토큰을 `apps/api/.dev-token`에 저장한다(`.gitignore`에 있음). 터미널에는 토큰이 아니라 `sub`와 만료 시각만 찍는다.
+`dev:token`은 브라우저에서 로그인(authorization code + PKCE)하고 토큰을 `apps/api/.dev-token`에 저장한다(`.gitignore`에 있음). 터미널에는 토큰이 아니라 `sub`와 만료 시각만 찍는다. `sub`가 없는 토큰(API가 401로 거부한다)은 저장하지 않고 실패로 끝난다. 파일은 매번 지우고 권한 `600`으로 새로 만든다.
 
 ## 테스트
 
@@ -70,7 +70,9 @@ TEST_DATABASE_URL=postgres://postgres:assistant@localhost:5432/assistant_test pn
 
 ## HTTP 표면
 
-`/health/live`를 뺀 모든 라우트는 `Authorization: Bearer <토큰>`이 필요하다(없거나 틀리면 401). 모든 조회는 토큰의 사용자 것만 돌려준다. 검증 실패는 400이고 본문은 `{"message":["<필드>: <사유>"],"error":"Bad Request","statusCode":400}`. 전역으로 IP당 분당 300회를 넘으면 429.
+`/health/live`를 뺀 모든 라우트는 `Authorization: Bearer <토큰>`이 필요하다(없거나 틀리면 401). 모든 조회는 토큰의 사용자 것만 돌려준다. 검증 실패는 400이고 본문은 `{"message":["<필드>: <사유>"],"error":"Bad Request","statusCode":400}`.
+
+429는 두 가지다. 모든 라우트에서 IP당 분당 300회를 넘으면 429와 `Retry-After` 헤더(초), `POST /conversations/:id/messages`에서 사용자당 시간당 30회를 넘으면 429와 `Retry-After-chat` 헤더(초). 채팅 한도는 IP 한도와 따로 센다.
 
 | 메서드 | 경로 | 입력 | 상태 코드 |
 | --- | --- | --- | --- |
@@ -80,7 +82,7 @@ TEST_DATABASE_URL=postgres://postgres:assistant@localhost:5432/assistant_test pn
 | GET | `/conversations` | | 200 최근 수정 순 최대 100개, 401 |
 | GET | `/conversations/:id` | `id`는 uuid | 200 대화와 `messages`, 400, 401, 404 |
 | DELETE | `/conversations/:id` | | 204, 400, 401, 404 |
-| POST | `/conversations/:id/messages` | body `{ "text": string }` (1~30,000자, NUL 불가) | 200 SSE 스트림, 400, 401, 404, 409(이 대화에서 아직 답변 중), 429(사용자당 시간당 30회) |
+| POST | `/conversations/:id/messages` | body `{ "text": string }` (1~30,000자, NUL 불가) | 200 SSE 스트림, 400, 401, 404, 409(이 대화에서 아직 답변 중), 429(사용자당 시간당 30회, `Retry-After-chat`) |
 | GET | `/prompts/analyze-month` | `month=YYYY-MM` | 200 `{"text":"..."}`(`assistant-mcp`의 `analyze-month` 문장), 400, 401 |
 | GET | `/spending/summary` | `month=YYYY-MM` (필수) | 200, 400, 401 |
 | GET | `/spending/compare` | `month` (필수), `baseMonth` (기본 전월) | 200, 400, 401 |
@@ -136,8 +138,8 @@ GET /schedules -> 200
 | 항목 | 값 | 위치 |
 | --- | --- | --- |
 | 메시지 길이 | 30,000자 | `src/chat/chat.schemas.ts` |
-| 채팅 횟수 | 사용자당 시간당 30회(`POST /conversations/:id/messages`만) | `src/app.module.ts` |
-| 그 밖의 모든 라우트 | IP당 분당 300회 | `src/app.module.ts` |
+| 채팅 횟수 | 사용자당 시간당 30회(`POST /conversations/:id/messages`만), 넘으면 429와 `Retry-After-chat`(초) | `src/app.module.ts` |
+| 모든 라우트(채팅 포함) | IP당 분당 300회, 넘으면 429와 `Retry-After`(초) | `src/app.module.ts` |
 | 답변 제한 시간 | 5분(`ANSWER_TIMEOUT_MS = 300_000`), 넘으면 호출을 중단하고 대화를 푼다 | `src/chat/conversations.service.ts` |
 | 모델 호출 한 번 | 시간 제한 60초, 재시도 3회 | `src/app.module.ts` |
 | 한 답변의 최대 단계(모델 호출) | 10 (`maxSteps`) | `src/app.module.ts` |
@@ -152,6 +154,8 @@ GET /schedules -> 200
 - Tool 결과는 저장된 턴에 그대로 남는다(대화 조회 응답과 이후 모델 입력에 들어간다).
 - 도메인 코드(지출, 일기, 운동, 일정과 테이블 정의)는 `assistant-mcp@ff7ce86`의 **복사본**이다. 원본이 바뀌면 손으로 맞춰야 한다. 원본의 테이블이 바뀌면 복사한 테이블 정의가 실제 DB와 어긋나 깨진다(자동으로 알려주는 장치가 없다).
 - 대화 목록은 최대 100개만 돌려준다.
+- 프로세스가 뜬 뒤 발급자의 서명 키 주소(`OIDC_JWKS_URL`)에 한 번도 닿지 못한 상태에서 JWT가 오면 401이 아니라 500이다(한 번 받은 키는 캐시하므로 그 뒤의 일시 장애는 영향이 없다). 웹 앱 계획에서 503으로 바꿀 예정이다.
+- 이전 대화 예산은 토큰을 글자 수 ÷ 4로 추정한다. 한국어는 글자당 토큰이 더 많아 실제보다 적게 센다. 실제 모델로 재어 볼 예정이다.
 
 ## 운영 마이그레이션 (사용자가 직접 실행)
 
@@ -194,6 +198,8 @@ ALTER TABLE "chat"."messages" ADD CONSTRAINT "messages_conversation_id_conversat
    DATABASE_URL=<운영 주소> pnpm --filter api db:migrate
    ```
 
+   `<운영 주소>`에는 비밀번호가 들어 있으니 명령줄에 그대로 쓰지 않는다(셸 기록에 남는다). 예를 들어 `read -rs DATABASE_URL && export DATABASE_URL`로 입력받은 뒤(화면에 보이지 않는다) `pnpm --filter api db:migrate`만 실행하고, 끝나면 `unset DATABASE_URL`. 저장소 밖의 권한 `600` 파일에 두고 읽어 들여도 된다.
+
    성공하면 `Migrations applied`.
 
 3. 적용 뒤 확인 (읽기 전용):
@@ -203,9 +209,9 @@ ALTER TABLE "chat"."messages" ADD CONSTRAINT "messages_conversation_id_conversat
    -- conversations, messages, __migrations 세 개
    select count(*) from chat.conversations;  -- 0
    select count(*) from chat.messages;       -- 0
-   select count(*) from transactions;  select count(*) from merchant_categories;
-   select count(*) from diary_entries; select count(*) from workouts;
-   select count(*) from schedules;  -- 다섯 개 모두 적용 전에 적어 둔 값과 같아야 한다
+   select count(*) from public.transactions;  select count(*) from public.merchant_categories;
+   select count(*) from public.diary_entries; select count(*) from public.workouts;
+   select count(*) from public.schedules;  -- 다섯 개 모두 적용 전에 적어 둔 값과 같아야 한다
    ```
 
    도메인 테이블 다섯 개(`src/database/domain.schema.ts`)의 행 수는 **적용 전에 같은 쿼리로 미리 세어 적어 두고** 적용 뒤와 비교한다.
