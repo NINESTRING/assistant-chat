@@ -1,3 +1,4 @@
+import Form from 'next/form';
 import Link from 'next/link';
 import { Empty } from '@/components/empty';
 import { Button } from '@/components/ui/button';
@@ -12,12 +13,13 @@ import type { SpendingParams } from '@/lib/search-params';
 export const TRANSACTIONS_LIMIT = 200;
 
 /**
- * 거래 필터. 클라이언트 상태 없이 GET 폼으로 쿼리를 바꾼다. 카테고리는 네이티브 <select>: shadcn Select(Base UI)는
+ * 거래 필터. 클라이언트 상태 없이 GET 폼으로 쿼리를 바꾼다. next/form이라 제출이 클라이언트 이동이다(문서를 다시 불러오면
+ * 대화 패널이 내려가 진행 중인 답변이 끊긴다). 카테고리는 네이티브 <select>: shadcn Select(Base UI)는
  * 클라이언트 컴포넌트라 서버에서 그리는 GET 폼에 값을 싣는 것을 따로 확인해야 해서, 그냥 제출되는 쪽을 골랐다.
  */
 export function TransactionsFilter({ params }: { params: SpendingParams }) {
   return (
-    <form role="search" method="get" action="/spending" className="flex flex-wrap items-end gap-3">
+    <Form role="search" action="/spending" className="flex flex-wrap items-end gap-3">
       <input type="hidden" name="month" value={params.month} />
       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         시작일
@@ -50,7 +52,7 @@ export function TransactionsFilter({ params }: { params: SpendingParams }) {
       <Link href={`/spending?month=${params.month}`} className="h-8 px-2 text-sm leading-8 text-muted-foreground underline-offset-4 hover:underline">
         초기화
       </Link>
-    </form>
+    </Form>
   );
 }
 

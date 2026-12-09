@@ -1,3 +1,4 @@
+import Form from 'next/form';
 import Link from 'next/link';
 import { Empty } from '@/components/empty';
 import { Badge } from '@/components/ui/badge';
@@ -9,10 +10,13 @@ import type { DiaryParams } from '@/lib/search-params';
 /** API가 한 번에 주는 최대 건수(`/diary`의 limit 상한). */
 export const DIARY_LIMIT = 100;
 
-/** 일기 필터. 키워드(쉼표로 여러 개)와 기간을 한 GET 폼에 실어 함께 바꾼다. 빈 칸은 `diaryParams`가 뺀다. */
+/**
+ * 일기 필터. 키워드(쉼표로 여러 개)와 기간을 한 GET 폼에 실어 함께 바꾼다. 빈 칸은 `diaryParams`가 뺀다.
+ * next/form이라 제출이 클라이언트 이동이다: 대화 패널과 진행 중인 답변이 그대로 남는다.
+ */
 export function DiaryFilter({ params }: { params: DiaryParams }) {
   return (
-    <form role="search" method="get" action="/diary" className="flex flex-wrap items-end gap-3">
+    <Form role="search" action="/diary" className="flex flex-wrap items-end gap-3">
       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         키워드
         <Input name="keywords" defaultValue={params.keywords ?? ''} placeholder="예: 미용실, 염색" className="w-56" />
@@ -29,7 +33,7 @@ export function DiaryFilter({ params }: { params: DiaryParams }) {
       <Link href="/diary" className="h-8 px-2 text-sm leading-8 text-muted-foreground underline-offset-4 hover:underline">
         초기화
       </Link>
-    </form>
+    </Form>
   );
 }
 

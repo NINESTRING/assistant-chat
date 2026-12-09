@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test } from 'vitest';
+import { renderWithRouter } from '@/components/test-router';
 import type { DiaryEntry } from '@/lib/api-types';
 import { DIARY_LIMIT, DiaryFilter, DiaryList } from './diary-list';
 
@@ -47,7 +49,8 @@ test('상한만큼 오면 기간을 좁히라고 알린다', () => {
 test('일기 필터는 GET 폼으로 지금 값을 채운다', () => {
   render(<DiaryFilter params={{ keywords: '미용실,염색', from: '2026-11-01', to: '2026-11-30' }} />);
   const form = screen.getByRole('search');
-  expect(form.getAttribute('method')?.toLowerCase()).toBe('get');
+  // 메서드 속성이 없어도 폼의 기본은 GET이다(next/form은 method를 받지 않는다).
+  expect((form as HTMLFormElement).method).toBe('get');
   expect(form.getAttribute('action')).toBe('/diary');
   expect((screen.getByLabelText('키워드') as HTMLInputElement).value).toBe('미용실,염색');
   expect((screen.getByLabelText('시작일') as HTMLInputElement).value).toBe('2026-11-01');
@@ -59,4 +62,13 @@ test('일기 필터는 값이 없으면 빈칸', () => {
   render(<DiaryFilter params={{}} />);
   expect((screen.getByLabelText('키워드') as HTMLInputElement).value).toBe('');
   expect((screen.getByLabelText('시작일') as HTMLInputElement).value).toBe('');
+});
+
+test('일기 필터 제출은 클라이언트 이동으로 쿼리를 바꾼다', async () => {
+  const { push } = renderWithRouter(<DiaryFilter params={{ keywords: '미용실' }} />);
+  await userEvent.click(screen.getByRole('button', { name: '검색' }));
+  expect(push).toHaveBeenCalledOnce();
+  const target = new URL(push.mock.calls[0][0] as string);
+  expect(target.pathname).toBe('/diary');
+  expect(target.searchParams.get('keywords')).toBe('미용실');
 });
