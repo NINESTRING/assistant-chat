@@ -16,6 +16,7 @@ export function MessageList({
   answering,
   waiting,
   errorText,
+  loginLink = false,
 }: {
   messages: ChatMessage[];
   /** 답변이 오는 중(요청을 보냈거나 스트림을 받는 중) */
@@ -23,6 +24,8 @@ export function MessageList({
   /** 요청을 보냈고 아직 아무것도 오지 않음 */
   waiting: boolean;
   errorText: string | null;
+  /** 오류가 로그인 만료(401)다: 문구 옆에 `다시 로그인` 링크를 둔다. 쓴 글이 있을 수 있어 저절로 옮겨 가지 않는다. */
+  loginLink?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -57,6 +60,12 @@ export function MessageList({
       {errorText !== null && (
         <p role="alert" className="text-sm text-destructive">
           {errorText}
+          {loginLink && (
+            <>
+              {' '}
+              <LoginLink />
+            </>
+          )}
         </p>
       )}
     </div>
@@ -106,6 +115,18 @@ function AssistantMessage({ message, answering, failed }: { message: ChatMessage
       {/* 끝났는데 텍스트가 없으면(단계 상한, 중단) 알린다. 오류로 끝났으면 오류 문장이 대신한다. */}
       {!answering && !hasText && !interrupted && !failed && <Notice>{INCOMPLETE}</Notice>}
     </div>
+  );
+}
+
+/**
+ * `/auth/login`은 Route Handler(IdP로 보내는 전체 이동)라 next/link가 아니라 <a>다. 새 탭으로 열지 않는다: 로그인이 끝나면
+ * `/`로 돌아온다.
+ */
+export function LoginLink() {
+  return (
+    <a href="/auth/login" className="font-medium underline underline-offset-4">
+      다시 로그인
+    </a>
   );
 }
 

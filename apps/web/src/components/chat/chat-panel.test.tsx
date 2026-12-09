@@ -176,7 +176,9 @@ test('서버가 받았을 수 있는 실패(5xx, 네트워크)는 질문을 목�
     const box = await openC1();
     await userEvent.type(box, '일정 넣어 줘{Enter}');
 
-    expect((await screen.findByRole('alert')).textContent).toBe('문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      '문제가 생겼습니다. 요청이 이미 처리됐을 수 있으니, 다시 보내기 전에 결과를 확인해 주세요.',
+    );
     await expectRefreshedOnce(refresh);
     expect(screen.getByText('일정 넣어 줘', { selector: 'p' })).toBeTruthy(); // 말풍선이 남는다
     expect((box as HTMLTextAreaElement).value).toBe('');
@@ -184,6 +186,31 @@ test('서버가 받았을 수 있는 실패(5xx, 네트워크)는 질문을 목�
     refresh.mockReset();
     calls = [];
   }
+});
+
+test('401이면 다시 로그인 링크를 보이고, 쓴 글을 지우거나 다른 곳으로 보내지 않는다', async () => {
+  respond = (call) =>
+    call.url === '/api/conversations/c1' ? Response.json(detail('c1')) : Response.json({ error: 'unauthorized' }, { status: 401 });
+  const box = await openC1();
+  await userEvent.type(box, '로그인 끝난 뒤의 글{Enter}');
+
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('로그인이 끝났습니다. 다시 로그인해 주세요.');
+  const link = screen.getByRole('link', { name: '다시 로그인' });
+  expect(link.getAttribute('href')).toBe('/auth/login');
+  expect(alert.contains(link)).toBe(true);
+  await expectRefreshedOnce(refresh);
+  // 거절된 질문은 입력란으로 돌아온다(자동으로 로그인 화면으로 가지 않는다).
+  expect((box as HTMLTextAreaElement).value).toBe('로그인 끝난 뒤의 글');
+});
+
+test('401이 아닌 오류에는 다시 로그인 링크가 없다', async () => {
+  respond = (call) => (call.url === '/api/conversations/c1' ? Response.json(detail('c1')) : new Response(null, { status: 502 }));
+  const box = await openC1();
+  await userEvent.type(box, '안녕{Enter}');
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('link', { name: '다시 로그인' })).toBeNull();
+  await expectRefreshedOnce(refresh);
 });
 
 test('스트림 안의 오류 문구는 서버가 준 그대로 보이고 refresh를 부른다', async () => {
@@ -250,6 +277,28 @@ test('대화를 만들지 못하면 오류를 보이고 쓴 글을 남긴다', a
   expect(panel.conversationId).toBeNull();
 });
 
+test('대화 만들기가 바로 실패해도 다시 그리기 전에 다른 대화로 바꿀 수 있다', async () => {
+  respond = (call) => {
+    if (call.url === '/api/conversations' && call.method === 'POST') throw new TypeError('Failed to fetch');
+    if (call.url === '/api/conversations/c2') return Response.json(detail('c2'));
+    return new Response(null, { status: 500 });
+  };
+  renderPanel();
+  const box = await screen.findByRole('textbox', { name: '메시지' });
+  await userEvent.type(box, '첫 질문');
+  await act(async () => {
+    fireEvent.keyDown(box, { key: 'Enter', code: 'Enter' });
+    // send()가 끝날 때까지(대화 만들기 실패, finally) 기다린다. act 안이라 React는 아직 다시 그리지 않았다: busy를 끄는
+    // 이펙트도 아직 돌지 않았다.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    panel.openConversation('c2');
+  });
+  expect(panel.conversationId).toBe('c2');
+  expect(screen.queryByText('답변이 끝난 뒤에 다른 대화를 열 수 있습니다.')).toBeNull();
+  expect(await screen.findByRole('textbox', { name: '메시지' })).toBeTruthy();
+  expect(calls.some((call) => call.url === '/api/conversations/c2')).toBe(true);
+});
+
 test('한글 조합 중의 Enter와 Shift+Enter는 보내지 않는다', async () => {
   renderPanel();
   const box = await screen.findByRole('textbox', { name: '메시지' });
@@ -304,12 +353,32 @@ test('끊긴 답변은 표시로 보인다', async () => {
   expect(screen.queryByText('답변이 끝까지 작성되지 않았습니다.')).toBeNull();
 });
 
+test('지난 대화를 불러올 때 401이면 다시 로그인 링크', async () => {
+  respond = () => Response.json({ error: 'unauthorized' }, { status: 401 });
+  renderPanel();
+  act(() => panel.openConversation('c1'));
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('로그인이 끝났습니다. 다시 로그인해 주세요.');
+  expect(screen.getByRole('link', { name: '다시 로그인' }).getAttribute('href')).toBe('/auth/login');
+});
+
+test('대화를 만들 때 401이면 다시 로그인 링크를 보이고 쓴 글을 남긴다', async () => {
+  respond = () => Response.json({ error: 'unauthorized' }, { status: 401 });
+  renderPanel();
+  const box = await screen.findByRole('textbox', { name: '메시지' });
+  await userEvent.type(box, '첫 질문{Enter}');
+  expect((await screen.findByRole('alert')).textContent).toContain('로그인이 끝났습니다. 다시 로그인해 주세요.');
+  expect(screen.getByRole('link', { name: '다시 로그인' }).getAttribute('href')).toBe('/auth/login');
+  expect((box as HTMLTextAreaElement).value).toBe('첫 질문');
+});
+
 test('지난 대화를 못 불러오면 오류와 다시 시도를 보인다', async () => {
   let attempts = 0;
   respond = () => (++attempts === 1 ? new Response(null, { status: 500 }) : Response.json(detail('c1', [])));
   renderPanel();
   act(() => panel.openConversation('c1'));
   expect((await screen.findByRole('alert')).textContent).toContain('문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.');
+  expect(screen.queryByRole('link', { name: '다시 로그인' })).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   expect(await screen.findByRole('textbox', { name: '메시지' })).toBeTruthy();
   expect(attempts).toBe(2);

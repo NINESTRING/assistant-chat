@@ -45,13 +45,27 @@ export function isRejectedBeforeSending(error: unknown): boolean {
   return error instanceof ChatHttpError && error.status >= 400 && error.status < 500;
 }
 
+/** 로그인이 끝났다(BFF나 API의 401). 패널은 문구 옆에 `다시 로그인` 링크를 둔다. */
+export function isLoginExpired(error: unknown): boolean {
+  return error instanceof ChatHttpError && error.status === 401;
+}
+
 const GENERIC = '문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.';
+/** 보낸 메시지를 서버가 받았을 수 있는 실패: 다시 보내면 쓰기 Tool이 두 번 돌 수 있다. */
+const MAYBE_DONE = '문제가 생겼습니다. 요청이 이미 처리됐을 수 있으니, 다시 보내기 전에 결과를 확인해 주세요.';
 const TOO_LONG = '메시지가 너무 깁니다(최대 30,000자).';
 
+export interface ChatErrorContext {
+  /** 메시지를 보낸 뒤의 오류다(대화 만들기·불러오기가 아니다). 그때 서버가 거절하지 않은 실패는 `MAYBE_DONE` */
+  afterSend?: boolean;
+  now?: Date;
+}
+
 /** 패널에 보일 한 문장. 알 수 없는 오류의 내용(영어 메시지, 응답 본문)은 보이지 않는다. */
-export function chatErrorMessage(error: unknown, now: Date = new Date()): string {
-  if (error instanceof ChatStreamError) return error.message.trim() === '' ? GENERIC : error.message;
-  if (!(error instanceof ChatHttpError)) return GENERIC;
+export function chatErrorMessage(error: unknown, { afterSend = false, now = new Date() }: ChatErrorContext = {}): string {
+  const generic = afterSend && !isRejectedBeforeSending(error) ? MAYBE_DONE : GENERIC;
+  if (error instanceof ChatStreamError) return error.message.trim() === '' ? generic : error.message;
+  if (!(error instanceof ChatHttpError)) return generic;
   switch (error.status) {
     case 400:
     case 413:
@@ -69,6 +83,6 @@ export function chatErrorMessage(error: unknown, now: Date = new Date()): string
       return `한 시간에 보낼 수 있는 메시지를 다 썼습니다. ${when} 다시 보낼 수 있습니다.`;
     }
     default:
-      return GENERIC;
+      return generic;
   }
 }

@@ -3,18 +3,17 @@
 import { useChat } from '@ai-sdk/react';
 import { SendHorizontalIcon, SquareIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Conversation, ConversationDetail } from '@/lib/api-types';
-import { chatErrorMessage, chatHttpErrorFrom, isRejectedBeforeSending } from './chat-error';
+import { ChatHttpError, chatErrorMessage, chatHttpErrorFrom, isLoginExpired, isRejectedBeforeSending } from './chat-error';
 import { useChatPanel } from './chat-context';
 import { toUIMessages, type ChatMessage } from './history';
-import { MessageList } from './message-list';
+import { MessageInput } from './message-input';
+import { LoginLink, MessageList } from './message-list';
 import { ConversationTransport } from './transport';
 
-/** apps/api의 메시지 길이 상한과 같다. */
-const MAX_LENGTH = 30000;
 /** 새 대화의 제목: 첫 메시지의 앞 40자(코드 포인트 기준이라 이모지 같은 서로게이트 쌍을 가르지 않는다). */
 const TITLE_LENGTH = 40;
 
@@ -48,7 +47,7 @@ function ChatSession({ conversationId }: { conversationId: string | null }) {
   return <HistoryLoader conversationId={initialId} />;
 }
 
-type Loaded = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; messages: ChatMessage[] };
+type Loaded = { kind: 'loading' } | { kind: 'failed'; loginExpired: boolean } | { kind: 'ready'; messages: ChatMessage[] };
 
 function HistoryLoader({ conversationId }: { conversationId: string }) {
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
@@ -65,8 +64,8 @@ function HistoryLoader({ conversationId }: { conversationId: string }) {
         if (!response.ok) throw chatHttpErrorFrom(response);
         const detail = (await response.json()) as ConversationDetail;
         if (!controller.signal.aborted) setLoaded({ kind: 'ready', messages: toUIMessages(detail) });
-      } catch {
-        if (!controller.signal.aborted) setLoaded({ kind: 'failed' });
+      } catch (failure) {
+        if (!controller.signal.aborted) setLoaded({ kind: 'failed', loginExpired: isLoginExpired(failure) });
       }
     })();
     return () => controller.abort();
@@ -76,7 +75,16 @@ function HistoryLoader({ conversationId }: { conversationId: string }) {
   if (loaded.kind === 'failed') {
     return (
       <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm">
-        <p className="text-muted-foreground">{chatErrorMessage(null)}</p>
+        {/* 401만 그 문구와 링크. 그 밖(없는 대화 포함)은 다시 시도하라는 일반 문구. */}
+        <p className="text-muted-foreground">
+          {loaded.loginExpired ? (
+            <>
+              {chatErrorMessage(new ChatHttpError(401))} <LoginLink />
+            </>
+          ) : (
+            chatErrorMessage(null)
+          )}
+        </p>
         <Button
           type="button"
           variant="outline"
@@ -197,6 +205,9 @@ function ChatConversation({
     } finally {
       sendingRef.current = false;
       setSending(false);
+      // 여기서는 턴이 돌고 있지 않다(만들기에 실패했거나 sendMessage가 끝났다). 다시 그려 busy 이펙트가 돌기를 기다리지
+      // 않고 바로 알린다: 그 사이에 다른 대화를 열려 해도 막히지 않는다.
+      reportBusy(false);
     }
   }
 
@@ -214,38 +225,33 @@ function ChatConversation({
     void send(input);
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    // 한글 조합 중의 Enter(isComposing, 옛 브라우저는 keyCode 229)는 글자를 확정할 뿐 보내지 않는다.
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    event.preventDefault();
-    void send(input);
-  }
-
   function onStop() {
     createAbort.current?.abort();
     void stop();
   }
 
+  // 대화 만들기 실패는 메시지를 보내기 전이다. useChat의 오류는 보낸 뒤라 서버가 받았을 수 있다.
   const failure = createError ?? error;
+  const errorText = createError ? chatErrorMessage(createError) : error ? chatErrorMessage(error, { afterSend: true }) : null;
   return (
     <>
       <MessageList
         messages={messages}
         answering={answering}
         waiting={status === 'submitted'}
-        errorText={failure ? chatErrorMessage(failure) : null}
+        errorText={errorText}
+        loginLink={isLoginExpired(failure)}
       />
       <form onSubmit={onSubmit} className="flex shrink-0 items-end gap-2 border-t p-3">
-        <textarea
+        <MessageInput
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          onKeyDown={onKeyDown}
+          onEnter={() => void send(input)}
           aria-label="메시지"
           placeholder="비서에게 묻기…"
           rows={2}
-          maxLength={MAX_LENGTH}
           disabled={busy}
-          className="max-h-40 min-h-9 flex-1 resize-none rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30"
+          className="max-h-40 min-h-9"
         />
         {busy ? (
           <Button type="button" variant="outline" onClick={onStop}>
