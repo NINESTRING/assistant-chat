@@ -20,6 +20,11 @@ export function previousMonth(month: string): string {
   return mon === 1 ? `${year - 1}-12` : `${year}-${String(mon - 1).padStart(2, '0')}`;
 }
 
+export function nextMonth(month: string): string {
+  const [year, mon] = month.split('-').map(Number);
+  return mon === 12 ? `${year + 1}-01` : `${year}-${String(mon + 1).padStart(2, '0')}`;
+}
+
 export function monthRange(month: string): { from: string; to: string } {
   const [year, mon] = month.split('-').map(Number);
   const lastDay = new Date(Date.UTC(year, mon, 0)).getUTCDate(); // 다음 달 0일 = 이 달 말일

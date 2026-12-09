@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatScheduleTime, isMonth, kstMonth, kstToday, monthRange, previousMonth } from './kst';
+import { formatScheduleTime, isMonth, kstMonth, kstToday, monthRange, nextMonth, previousMonth } from './kst';
 
 describe('kst', () => {
   it('kstMonth는 한국 시간 월 경계를 따른다', () => {
@@ -13,6 +13,10 @@ describe('kst', () => {
   it('previousMonth는 연초를 넘긴다', () => {
     expect(previousMonth('2026-01')).toBe('2025-12');
     expect(previousMonth('2026-12')).toBe('2026-11');
+  });
+  it('nextMonth는 연말을 넘긴다', () => {
+    expect(nextMonth('2026-12')).toBe('2027-01');
+    expect(nextMonth('2026-09')).toBe('2026-10');
   });
   it('monthRange는 윤년과 월말을 맞춘다', () => {
     expect(monthRange('2024-02')).toEqual({ from: '2024-02-01', to: '2024-02-29' });
