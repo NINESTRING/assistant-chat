@@ -56,6 +56,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, body: Buffer) {
       return json(409, { message: '이미 답하는 중입니다', statusCode: 409 });
     case '/throttled':
       return json(429, { message: 'Too Many Requests', statusCode: 429 }, { 'retry-after-chat': '42' });
+    case '/redirect':
+      // 앞단이 로그인 화면 따위로 돌려보내는 경우. BFF는 따라가지 않는다.
+      res.writeHead(302, { location: '/followed' });
+      return res.end();
+    case '/followed':
+      return json(200, { followed: true });
     case '/unauthorized':
       return json(401, { message: 'Unauthorized', statusCode: 401 });
     case '/no-content':
@@ -239,7 +245,7 @@ describe('forward', () => {
     expect(received).toHaveLength(2);
   });
 
-  it('Content-Length를 속여도 실제 바이트로 413', async () => {
+  it('Content-Length 없이 청크로 보낸 본문도 실제 바이트를 세어 413', async () => {
     const chunks = new ReadableStream<Uint8Array>({
       start(controller) {
         for (let i = 0; i < 5; i++) controller.enqueue(new Uint8Array(MAX_BODY_BYTES / 4));
@@ -261,6 +267,14 @@ describe('forward', () => {
     const response = await forward(post('/api/x', { text: '안녕' }), '/conflict', {}, withSession);
     expect(response.status).toBe(409);
     expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(await response.json()).toEqual({ message: '이미 답하는 중입니다', statusCode: 409 });
+  });
+
+  it('스트림 경로에서도 409와 본문을 그대로 돌려준다', async () => {
+    const response = await forward(post('/api/x', { text: '안녕' }), '/conflict', { stream: true }, withSession);
+    expect(response.status).toBe(409);
+    expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ message: '이미 답하는 중입니다', statusCode: 409 });
   });
 
@@ -286,6 +300,20 @@ describe('forward', () => {
     expect(result).not.toBe('timeout');
     expect((result as Response).status).toBe(401);
     await held.cancel();
+  });
+
+  it('upstream의 3xx는 따라가지 않고 502 {"error":"unreachable"}', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const options of [{}, { stream: true }]) {
+      const response = await forward(post('/api/x', { text: '안녕' }), '/redirect', options, withSession);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: 'unreachable' });
+    }
+    expect(received.map((call) => call.url)).toEqual(['/redirect', '/redirect']);
+    expect(log.mock.calls).toEqual([
+      ['API 호출 실패', 'HTTP 302'],
+      ['API 호출 실패', 'HTTP 302'],
+    ]);
   });
 
   it('upstream이 죽어 있으면 502', async () => {
@@ -319,13 +347,48 @@ describe('forward', () => {
   });
 });
 
+describe('forward: Cache-Control', () => {
+  it('BFF가 돌려주는 모든 응답(성공, 오류, 본문 없음)에 no-store', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const responses: [string, Response][] = [
+      ['401 세션 없음', await forward(request('/api/x'), '/echo', {}, noSession)],
+      ['403', await forward(post('/api/x', {}, { origin: 'https://evil.test' }), '/echo', {}, withSession)],
+      ['413', await forward(post('/api/x', 'a'.repeat(MAX_BODY_BYTES + 1)), '/echo', {}, withSession)],
+      ['404 uuid 아님', await forwardConversation(request('/api/x'), Promise.resolve({ id: 'x' }), '', {}, withSession)],
+      ['200', await forward(request('/api/x'), '/echo', {}, withSession)],
+      ['204', await forward(request('/api/x', { method: 'DELETE' }), '/no-content', {}, withSession)],
+      ['409', await forward(post('/api/x', { text: '안녕' }), '/conflict', {}, withSession)],
+      ['429 스트림', await forward(post('/api/x', { text: '안녕' }), '/throttled', { stream: true }, withSession)],
+      ['upstream 401', await forward(request('/api/x'), '/unauthorized', {}, withSession)],
+      ['3xx', await forward(request('/api/x'), '/redirect', {}, withSession)],
+    ];
+    for (const [label, response] of responses) {
+      expect(response.headers.get('cache-control'), label).toBe('no-store');
+      await response.body?.cancel();
+    }
+  });
+
+  it('upstream이 죽어 있어도 502에 no-store', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await stop();
+    try {
+      const response = await forward(request('/api/conversations'), '/conversations', {}, withSession);
+      expect(response.status).toBe(502);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    } finally {
+      await listen();
+    }
+  });
+});
+
 describe('forward: 스트림', () => {
   it('스트림: 첫 청크가 upstream이 끝나기 전에 도착한다', async () => {
     const started = Date.now();
     const response = await forward(post('/api/x', { text: '안녕' }), '/stream', { stream: true }, withSession);
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('text/event-stream');
-    expect(response.headers.get('cache-control')).toBe('no-cache, no-transform');
+    // no-transform이 남아 있어야 Next의 압축이 이 응답을 건너뛴다. no-store는 압축·버퍼링과 상관없다.
+    expect(response.headers.get('cache-control')).toBe('no-cache, no-store, no-transform');
     expect(response.headers.get('x-accel-buffering')).toBe('no');
 
     const reader = response.body!.getReader();

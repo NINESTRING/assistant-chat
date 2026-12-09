@@ -28,6 +28,15 @@ const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 const errorResponse = (status: number, error: string) => Response.json({ error }, { status });
 
+/**
+ * BFF의 모든 응답에 `Cache-Control: no-store`: 개인 데이터라 브라우저(뒤로 가기 캐시 포함)와 중간 캐시에 남기지 않는다.
+ * 이미 정한 것(스트림)은 그대로 둔다.
+ */
+function noStore(response: Response): Response {
+  if (!response.headers.has('cache-control')) response.headers.set('cache-control', 'no-store');
+  return response;
+}
+
 /** 본문을 바이트로 읽는다. 상한을 넘으면 그 자리에서 읽기를 멈추고 null. Content-Length는 믿지 않고 실제 바이트를 센다. */
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!request.body) return new Uint8Array();
@@ -78,7 +87,8 @@ function pickHeaders(upstream: Response): Headers {
 /**
  * 세션이 없으면 401, `GET`이 아닌데 Origin이 `APP_URL`의 출처와 정확히 같지 않으면(없어도) 403, 본문이 상한을 넘으면
  * 413. 그 밖에는 메서드, JSON 본문, 쿼리를 apps/api의 `path`로 넘기고 상태와 본문을 돌려준다. upstream의 401은
- * `{"error":"unauthorized"}`(브라우저는 로그인이 끝난 것으로 본다), 닿지 않으면 502 `{"error":"unreachable"}`.
+ * `{"error":"unauthorized"}`(브라우저는 로그인이 끝난 것으로 본다), 닿지 않거나 3xx면 502 `{"error":"unreachable"}`.
+ * 모든 응답에 `Cache-Control: no-store`(스트림은 `no-cache, no-store, no-transform`).
  */
 export async function forward(
   request: Request,
@@ -86,6 +96,10 @@ export async function forward(
   options: ForwardOptions = {},
   deps: BffDeps = bffDeps,
 ): Promise<Response> {
+  return noStore(await forwardUncached(request, path, options, deps));
+}
+
+async function forwardUncached(request: Request, path: string, options: ForwardOptions, deps: BffDeps): Promise<Response> {
   const session = await deps.getSession();
   if (!session) return errorResponse(401, 'unauthorized');
   if (request.method !== 'GET' && request.headers.get('origin') !== new URL(env.APP_URL).origin) {
@@ -120,11 +134,18 @@ export async function forward(
     return errorResponse(401, 'unauthorized');
   }
 
+  if (upstream.status >= 300 && upstream.status < 400) {
+    // apiFetch는 리다이렉트를 따라가지 않는다. API는 3xx를 주지 않으니 앞단이 끼어든 것이다: 닿지 않은 것으로 본다.
+    await discardBody(upstream);
+    console.error('API 호출 실패', `HTTP ${upstream.status}`);
+    return errorResponse(502, 'unreachable');
+  }
+
   if (options.stream && upstream.ok && upstream.body) {
-    // 변환 없이 그대로 흘려보낸다. no-transform: Next의 gzip(compression 미들웨어)이 이 응답을 건너뛴다.
-    // X-Accel-Buffering: 앞단 nginx가 버퍼링하지 않게 한다.
+    // 변환 없이 그대로 흘려보낸다. no-transform: Next의 gzip(compression 미들웨어)이 이 응답을 건너뛴다(Cache-Control에
+    // no-transform 낱말이 있는지만 본다: no-store를 더해도 건너뛴다). X-Accel-Buffering: 앞단 nginx가 버퍼링하지 않게 한다.
     const headers = pickHeaders(upstream);
-    headers.set('cache-control', 'no-cache, no-transform');
+    headers.set('cache-control', 'no-cache, no-store, no-transform');
     headers.set('x-accel-buffering', 'no');
     return new Response(upstream.body, { status: upstream.status, headers });
   }
@@ -158,6 +179,6 @@ export async function forwardConversation(
   deps: BffDeps = bffDeps,
 ): Promise<Response> {
   const { id } = await params;
-  if (!UUID.test(id)) return errorResponse(404, 'not_found');
+  if (!UUID.test(id)) return noStore(errorResponse(404, 'not_found'));
   return forward(request, `/conversations/${id}${suffix}`, options, deps);
 }

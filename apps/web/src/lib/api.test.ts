@@ -58,6 +58,29 @@ describe('apiGet', () => {
     await expect(apiGet('/x')).rejects.toMatchObject({ digest: expect.stringMatching(/^NEXT_REDIRECT;.*\/login;/) });
   });
 
+  it('리다이렉트를 따라가지 않고(redirect: manual) 3xx는 unreachable', async () => {
+    for (const status of [301, 302, 307, 308]) {
+      fetchMock.mockResolvedValue(new Response(null, { status, headers: { location: 'https://elsewhere.test/' } }));
+      expect(await apiGet('/x'), String(status)).toEqual({ ok: false, kind: 'unreachable' });
+    }
+    expect(fetchMock.mock.calls.every(([, init]) => init.redirect === 'manual')).toBe(true);
+  });
+
+  it('15초 안에 답이 없으면 unreachable', async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    fetchMock.mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason))),
+    );
+    const result = apiGet('/x');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    expect(await result).toEqual({ ok: false, kind: 'unreachable' });
+    timeout.mockRestore();
+  });
+
   it('2xx인데 JSON이 아니면 unreachable', async () => {
     fetchMock.mockResolvedValue(new Response('<html>', { status: 200 }));
     expect(await apiGet('/x')).toEqual({ ok: false, kind: 'unreachable' });
@@ -75,6 +98,7 @@ describe('apiFetch', () => {
     expect(init.method).toBe('DELETE');
     expect(init.cache).toBe('no-store');
     expect(init).not.toHaveProperty('accessToken');
+    expect(init.redirect).toBe('manual');
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer t0k');
   });
 });
