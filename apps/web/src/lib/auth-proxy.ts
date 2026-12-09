@@ -1,0 +1,57 @@
+import 'server-only';
+import { NextResponse, type NextRequest } from 'next/server';
+import { env } from './env';
+import { refreshSession } from './refresh';
+import { SESSION_COOKIE, sealSession, sessionCookieOptions, unsealSession, type Session } from './session-cookie';
+
+/** 이 초 이하로 남으면 갱신한다. */
+const REFRESH_WITHIN_SECONDS = 60;
+
+/**
+ * 세션 없이 열리는 경로. `/login`은 정확히 그 경로만, `/auth`는 경로 조각으로만 본다: `/login-anything`이나
+ * `/authx`가 접두어 우연으로 빠지지 않게. `nextUrl.pathname`은 URL 파서가 `..`와 `%2e%2e`를 이미 정리한 값이다.
+ */
+export function isPublicPath(pathname: string): boolean {
+  return pathname === '/login' || pathname.startsWith('/auth/');
+}
+
+function isApiPath(pathname: string): boolean {
+  return pathname === '/api' || pathname.startsWith('/api/');
+}
+
+function unauthenticated(request: NextRequest, clearCookie: boolean): NextResponse {
+  const response = isApiPath(request.nextUrl.pathname)
+    ? NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    : NextResponse.redirect(new URL('/login', env.APP_URL), 302);
+  if (clearCookie) response.cookies.set(SESSION_COOKIE, '', { ...sessionCookieOptions, maxAge: 0 });
+  return response;
+}
+
+/**
+ * proxy 본체. `refresher`는 리프레시 토큰으로 새 세션을 받아 오는 함수이고, 운영에서는 oidc.ts의 `refreshTokens`,
+ * 테스트에서는 가짜다. (Next가 proxy의 두 번째 인자로 `NextFetchEvent`를 넘기므로 인자 대신 이렇게 주입한다.)
+ */
+export function proxyWith(refresher: (refreshToken: string) => Promise<Session>) {
+  return async function proxy(request: NextRequest): Promise<NextResponse> {
+    if (isPublicPath(request.nextUrl.pathname)) return NextResponse.next();
+
+    const raw = request.cookies.get(SESSION_COOKIE)?.value;
+    const session = await unsealSession(raw);
+    if (!session) return unauthenticated(request, raw !== undefined);
+
+    const remaining = session.expiresAt - Math.floor(Date.now() / 1000);
+    if (remaining > REFRESH_WITHIN_SECONDS) return NextResponse.next();
+
+    const refreshed = await refreshSession(session, refresher);
+    if (!refreshed) return unauthenticated(request, true);
+
+    const sealed = await sealSession(refreshed);
+    // 이 요청 뒤의 페이지·Route Handler가 읽는 Cookie 헤더를 바꾼다. 바꾸지 않으면 이번 요청은 옛 액세스 토큰으로
+    // API를 부른다. `request.cookies.set`은 `request.headers`의 Cookie도 고치고, 그 헤더를 통째로 넘긴다.
+    request.cookies.set(SESSION_COOKIE, sealed);
+    const response = NextResponse.next({ request: { headers: request.headers } });
+    // 브라우저 쪽: 갱신할 때마다 maxAge를 다시 30일로(슬라이딩).
+    response.cookies.set(SESSION_COOKIE, sealed, sessionCookieOptions);
+    return response;
+  };
+}
