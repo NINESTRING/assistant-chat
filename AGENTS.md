@@ -33,9 +33,11 @@ When a task says how to test, follow it. When it says nothing, cover the behavio
 
 A chat backend for the personal assistant, after https://docs.nestjs.com/tutorials/ai-chat-backend.md. This is a pnpm monorepo: the NestJS API is in `apps/api` (`pnpm --filter api <script>`: `typecheck`, `test`, `test:e2e`, `build`, `start`, `start:dev`). `apps/api/src/main.ts` boots `AppModule` (`src/app.module.ts`); `src/config.ts` holds `envSchema`, the validated environment, and `apps/api/.env.example` lists its variables. Each feature is a module under `apps/api/src/`. Unit tests (`*.spec.ts`) sit beside the code in `src/`; e2e tests (`*.e2e-spec.ts`) are in `apps/api/test/`.
 
+The web app is in `apps/web` (`pnpm --filter web <script>`: `dev`, `build`, `start`, `typecheck`, `lint`, `test`): Next.js with shadcn/ui on port 3001. The browser talks only to it; it calls `apps/api` with the session's bearer token. `src/lib/env.ts` holds its validated environment and `apps/web/.env.example` lists the variables. Unit tests (`*.test.ts`, `*.test.tsx`) sit beside the code. Its Next.js is newer than you know: read `apps/web/node_modules/next/dist/docs/` before using an API.
+
 The domain code (spending, diary, workouts, schedules) is a copy of `assistant-mcp@ff7ce86`. When the original changes, the copy is brought in line by hand.
 
-This project is ESM: relative imports end in `.js`, and `__dirname` doesn't exist (use `import.meta.dirname`).
+This project is ESM: in `apps/api` relative imports end in `.js` (`apps/web` resolves them through Next's bundler and leaves the extension off), and `__dirname` doesn't exist (use `import.meta.dirname`).
 
 ## Workflow for new features
 
@@ -54,7 +56,7 @@ I don't read every line of a change; I check what is hard to undo or does harm w
 
 1. Owner boundary: every new or changed service method takes the owner and puts it in the `WHERE` clause; the owner comes only from the verified token's `sub`, read with `@CurrentUser('id')` in controllers and agent functions, never from model input or a request parameter.
 2. Migrations: paste the generated SQL. Call out `DROP`, a rename that drizzle generated as drop and add, a new `NOT NULL` or unique constraint on a table with rows, and anything else that loses or rejects existing data.
-3. Tool and API surface: new or changed agent function names, descriptions and input schemas as the model reads them (they must stay identical to assistant-mcp's tools), the chat instructions, and new or changed HTTP routes, query/body schemas and the SSE stream. A renamed route or a removed field breaks the web app: say so, and use `!` and `BREAKING CHANGE:` in the commit.
+3. Tool and API surface: new or changed agent function names, descriptions and input schemas as the model reads them (they must stay identical to assistant-mcp's tools), the chat instructions, and new or changed HTTP routes, query/body schemas and the SSE stream, the web's own routes (`/api/*`, `/auth/*`) included. A renamed route or a removed field breaks the web app: say so, and use `!` and `BREAKING CHANGE:` in the commit.
 4. Side effects: paid model provider calls, deletes, or anything that runs on a schedule (schedule reminders are sent by assistant-mcp, not this repo). For scheduled work, say what happens on a retry, after a restart, and across time zones, and whether something can run or be sent twice.
 5. Configuration and secrets: new or changed environment variables in `apps/api/src/config.ts` and `apps/api/.env.example`, new dependencies and why a Nest first-party package doesn't cover them, and anything that could log a token or personal data.
 6. Tests: list the test names you added or changed and the command you ran, with its output. Name the edge cases covered (empty input, date boundaries, another owner's data) and the ones that aren't.
