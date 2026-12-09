@@ -2,7 +2,16 @@ import 'server-only';
 import { redirect } from 'next/navigation';
 import { SESSION_COOKIE, unsealSession, type Session } from './session-cookie';
 
-export { SESSION_COOKIE, sealSession, sessionCookieOptions, unsealSession, type Session } from './session-cookie';
+export {
+  SESSION_COOKIE,
+  SESSION_COOKIE_LIMIT,
+  sealSession,
+  sealSessionCookie,
+  sessionCookieBytes,
+  sessionCookieOptions,
+  unsealSession,
+  type Session,
+} from './session-cookie';
 
 /**
  * Server Component, Server Function, Route Handler에서 지금 요청의 세션을 읽기만 한다. 갱신은 proxy가 이미 했고,

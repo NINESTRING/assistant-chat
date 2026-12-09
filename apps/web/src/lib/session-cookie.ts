@@ -14,6 +14,12 @@ export interface Session {
 
 export const SESSION_COOKIE = 'ac_session';
 
+/**
+ * 브라우저가 쿠키 하나에 받는 `이름=값`의 최대 바이트. 넘는 Set-Cookie는 브라우저가 오류 없이 버려서, 로그인해도 쿠키가
+ * 없어 다시 로그인 화면으로 가는 일이 되풀이된다. 봉한 값은 액세스·리프레시 토큰 길이 합계가 약 2,800자일 때 이 한도에 닿는다.
+ */
+export const SESSION_COOKIE_LIMIT = 4096;
+
 const THIRTY_DAYS = 30 * 24 * 60 * 60;
 
 const sessionSchema = z.object({
@@ -29,6 +35,23 @@ const sessionSchema = z.object({
 export async function sealSession(session: Session): Promise<string> {
   const { accessToken, refreshToken, expiresAt } = session;
   return sealData({ accessToken, refreshToken, expiresAt }, { password: env.SESSION_SECRET, ttl: THIRTY_DAYS });
+}
+
+/** 세션 쿠키의 `이름=값` 바이트 수(속성은 한도에 들지 않는다). */
+export function sessionCookieBytes(sealed: string): number {
+  return new TextEncoder().encode(`${SESSION_COOKIE}=${sealed}`).byteLength;
+}
+
+/**
+ * 세션을 봉하고, 쿠키가 브라우저 한도를 넘으면 null. 그때는 고정 문구와 바이트 수만 기록한다(토큰은 남기지 않는다).
+ * 부른 쪽은 쿠키를 두지 않는다: 두어도 브라우저가 버린다.
+ */
+export async function sealSessionCookie(session: Session): Promise<string | null> {
+  const sealed = await sealSession(session);
+  const bytes = sessionCookieBytes(sealed);
+  if (bytes <= SESSION_COOKIE_LIMIT) return sealed;
+  console.error('세션 쿠키가 너무 큽니다', bytes);
+  return null;
 }
 
 /** 없거나, 다른 키로 봉했거나, 손상됐거나, 세션 모양이 아니면 null. 어느 경우든 값은 기록하지 않는다. */

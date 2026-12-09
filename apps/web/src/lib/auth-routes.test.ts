@@ -133,6 +133,39 @@ describe('GET /auth/callback', () => {
   });
 });
 
+describe('GET /auth/callback: 쿠키 크기', () => {
+  const sized = (total: number): Session => ({
+    accessToken: 'A'.repeat(total - 1000),
+    refreshToken: 'R'.repeat(1000),
+    expiresAt: 1_800_000_000,
+  });
+
+  it('토큰 합계 2,700자는 세션 쿠키를 두고 /로', async () => {
+    const response = await handleCallback(
+      callbackRequest('?code=c-1&state=st-1', await loginCookie()),
+      deps({ exchangeCode: () => Promise.resolve(sized(2700)) }),
+    );
+    expect(response.headers.get('location')).toBe('http://localhost:3001/');
+    expect(await unsealSession(cookieValue(setCookie(response, SESSION_COOKIE)))).toEqual(sized(2700));
+  });
+
+  it('토큰 합계 3,000자는 쿠키를 두지 않고 /login?error=cookie, 로그에 토큰이 없다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await handleCallback(
+      callbackRequest('?code=c-1&state=st-1', await loginCookie()),
+      deps({ exchangeCode: () => Promise.resolve(sized(3000)) }),
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('http://localhost:3001/login?error=cookie');
+    expect(setCookie(response, SESSION_COOKIE)).toBeUndefined();
+    expect(setCookie(response, LOGIN_COOKIE)).toMatch(/Max-Age=0/);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][0]).toBe('세션 쿠키가 너무 큽니다');
+    expect(typeof error.mock.calls[0][1]).toBe('number');
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/AAAA|RRRR/);
+  });
+});
+
 describe('POST /auth/logout', () => {
   async function logoutRequest(headers: Record<string, string>): Promise<NextRequest> {
     return new NextRequest('http://localhost:3001/auth/logout', {
@@ -181,6 +214,8 @@ describe('POST /auth/logout', () => {
       d,
     );
     expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toMatch(/\/login$/);
+    expect(setCookie(response, SESSION_COOKIE)).toMatch(/^ac_session=;.*Max-Age=0/);
     expect(d.defer).not.toHaveBeenCalled();
   });
 });

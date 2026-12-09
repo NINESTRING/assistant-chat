@@ -3,8 +3,22 @@ import type { Session } from './session-cookie';
 
 const REUSE_MS = 30_000;
 
+/**
+ * 토큰 엔드포인트가 OAuth 오류로 거절했다(`invalid_grant` 등 4xx의 `error` 응답). 이 리프레시 토큰은 다시 보내도 같으니
+ * 로그아웃으로 본다. 그 밖의 실패(연결 실패, 시간 초과, 5xx)는 일시적이다. `cause`에 원래 오류를 둔다.
+ */
+export class RefreshRejectedError extends Error {
+  constructor(options: { cause: unknown }) {
+    super('refresh rejected by the token endpoint', options);
+    this.name = 'RefreshRejectedError';
+  }
+}
+
+/** 갱신 결과. `signedOut`이면 쿠키를 지우고, 아니면(일시적 실패) 쿠키를 그대로 두고 지금 세션으로 계속한다. */
+export type RefreshOutcome = { ok: true; session: Session } | { ok: false; signedOut: boolean };
+
 interface Entry {
-  promise: Promise<Session | null>;
+  promise: Promise<RefreshOutcome>;
   /** 결과가 나온 뒤 재사용을 멈출 시각(ms). 진행 중이면 undefined */
   reuseUntil?: number;
 }
@@ -17,12 +31,12 @@ const inFlight = new Map<string, Entry>();
 /**
  * 같은 `refreshToken`에 대한 동시 호출은 `refresher`를 한 번만 부르고, 결과를 30초간 재사용한다. 리프레시 토큰을
  * 회전시키는 IdP에서 같은 옛 쿠키를 든 동시 요청이 서로의 새 토큰을 무효로 만들지 않게 하려는 것이다.
- * 실패하면 null이고 저장하지 않아서 다음 호출은 다시 시도한다.
+ * 실패는 저장하지 않아서 다음 호출은 다시 시도한다. `refresher`가 `RefreshRejectedError`를 던지면 `signedOut: true`.
  */
 export async function refreshSession(
   session: Session,
   refresher: (refreshToken: string) => Promise<Session>,
-): Promise<Session | null> {
+): Promise<RefreshOutcome> {
   const now = Date.now();
   for (const [key, entry] of inFlight) {
     if (entry.reuseUntil !== undefined && entry.reuseUntil <= now) inFlight.delete(key);
@@ -40,15 +54,16 @@ export async function refreshSession(
   }
   const entry: Entry = {
     promise: started.then(
-      (refreshed) => {
+      (refreshed): RefreshOutcome => {
         entry.reuseUntil = Date.now() + REUSE_MS;
-        return refreshed;
+        return { ok: true, session: refreshed };
       },
-      (error: unknown) => {
+      (error: unknown): RefreshOutcome => {
         inFlight.delete(key);
+        const signedOut = error instanceof RefreshRejectedError;
         // 토큰 엔드포인트의 응답 본문이 오류 문구에 들어 있을 수 있어 고정 문구와 오류 이름만 남긴다.
-        console.error('세션 갱신 실패', errorLabel(error));
-        return null;
+        console.error('세션 갱신 실패', errorLabel(signedOut ? error.cause : error));
+        return { ok: false, signedOut };
       },
     ),
   };

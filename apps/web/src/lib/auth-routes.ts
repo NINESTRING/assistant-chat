@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { env } from './env';
 import { errorLabel } from './error-label';
 import { exchangeCode, revokeRefreshToken, startLogin, type LoginStart } from './oidc';
-import { SESSION_COOKIE, isSecureAppUrl, sealSession, sessionCookieOptions, unsealSession, type Session } from './session-cookie';
+import { SESSION_COOKIE, isSecureAppUrl, sealSessionCookie, sessionCookieOptions, unsealSession, type Session } from './session-cookie';
 
 // /auth/login, /auth/callback, /auth/logout의 본체. 경로 파일은 이 함수에 진짜 OIDC 함수를 넘기고,
 // 테스트는 가짜를 넘긴다. 쿠키는 `request.cookies`와 `response.cookies`로만 다룬다(next/headers 없음).
@@ -62,7 +62,10 @@ async function readLoginState(request: NextRequest): Promise<z.infer<typeof logi
   return parsed.success ? parsed.data : null;
 }
 
-/** 어느 결과든 `ac_login`을 지운다. 실패는 모두 `/login?error=1` 하나로 보내고 이유를 화면에 쓰지 않는다. */
+/**
+ * 어느 결과든 `ac_login`을 지운다. 실패는 모두 `/login?error=1` 하나로 보내고 이유를 화면에 쓰지 않는다. 단, 세션 쿠키가
+ * 브라우저 한도를 넘는 것만 `/login?error=cookie`: 다시 로그인해도 같아서 사람이 알아야 한다.
+ */
 export async function handleCallback(request: NextRequest, deps: AuthDeps): Promise<NextResponse> {
   const response = await completeLogin(request, deps);
   response.cookies.set(LOGIN_COOKIE, '', loginCookieOptions(0));
@@ -83,8 +86,10 @@ async function completeLogin(request: NextRequest, deps: AuthDeps): Promise<Next
     console.error('로그인 콜백 실패', errorLabel(error));
     return failed();
   }
+  const sealed = await sealSessionCookie(session);
+  if (sealed === null) return redirectTo('/login?error=cookie', 302);
   const response = redirectTo('/', 302);
-  response.cookies.set(SESSION_COOKIE, await sealSession(session), sessionCookieOptions);
+  response.cookies.set(SESSION_COOKIE, sealed, sessionCookieOptions);
   return response;
 }
 

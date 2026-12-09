@@ -1,11 +1,12 @@
 import 'server-only';
 import * as client from 'openid-client';
 import { env } from './env';
+import { RefreshRejectedError } from './refresh';
 import type { Session } from './session-cookie';
 
 // openid-client 6을 얇게 감싼다. Authentik의 공개 클라이언트(시크릿 없음)라서 PKCE(S256)와 state로 보호하고,
 // 토큰 엔드포인트에는 client_id만 보낸다(`None()`). 이 파일의 함수만 네트워크로 나가며, 테스트는 이 함수들을
-// 가짜로 바꿔 끼운다.
+// 가짜로 바꿔 끼운다. `config` 인자는 테스트가 discovery 없이 메모리에서 만든 설정을 넘기는 자리다.
 
 export const SCOPE = 'openid offline_access';
 
@@ -32,8 +33,8 @@ export interface LoginStart {
   codeVerifier: string;
 }
 
-export async function startLogin(): Promise<LoginStart> {
-  const config = await getConfiguration();
+export async function startLogin(config?: client.Configuration): Promise<LoginStart> {
+  config ??= await getConfiguration();
   const codeVerifier = client.randomPKCECodeVerifier();
   // Authentik이 PKCE를 지원해도 state를 늘 함께 쓴다: 콜백에서 이 브라우저가 시작한 로그인인지 확인한다.
   const state = client.randomState();
@@ -77,10 +78,25 @@ export async function exchangeCode(callbackSearch: string, checks: { state: stri
   return toSession(tokens, undefined, nowSeconds());
 }
 
-/** proxy의 기본 `refresher`. */
-export async function refreshTokens(refreshToken: string): Promise<Session> {
-  const config = await getConfiguration();
-  const tokens = await client.refreshTokenGrant(config, refreshToken);
+/**
+ * 토큰 엔드포인트가 OAuth 오류로 답했다: 4xx의 `{"error": ...}` 본문(`ResponseBodyError`, oauth4webapi가 400~499에서만
+ * 만든다)이나 4xx의 `WWW-Authenticate` 도전(`WWWAuthenticateChallengeError`). 5xx(`ClientError`
+ * `OAUTH_RESPONSE_IS_NOT_CONFORM`), 연결 실패(`TypeError`), 시간 초과(`TimeoutError`)는 여기에 들지 않는다.
+ */
+function isOAuthRejection(error: unknown): boolean {
+  if (error instanceof client.ResponseBodyError) return true;
+  return error instanceof client.WWWAuthenticateChallengeError && error.status >= 400 && error.status < 500;
+}
+
+/** proxy의 기본 `refresher`. IdP가 거절하면 `RefreshRejectedError`(로그아웃), 그 밖의 실패는 원래 오류(일시적). */
+export async function refreshTokens(refreshToken: string, config?: client.Configuration): Promise<Session> {
+  config ??= await getConfiguration();
+  let tokens: Awaited<ReturnType<typeof client.refreshTokenGrant>>;
+  try {
+    tokens = await client.refreshTokenGrant(config, refreshToken);
+  } catch (error) {
+    throw isOAuthRejection(error) ? new RefreshRejectedError({ cause: error }) : error;
+  }
   return toSession(tokens, refreshToken, nowSeconds());
 }
 

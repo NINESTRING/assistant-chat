@@ -2,9 +2,12 @@ import { sealData } from 'iron-session';
 import { describe, expect, it, vi } from 'vitest';
 import {
   SESSION_COOKIE,
+  SESSION_COOKIE_LIMIT,
   getSession,
   requireAccessToken,
   sealSession,
+  sealSessionCookie,
+  sessionCookieBytes,
   sessionCookieOptions,
   unsealSession,
   type Session,
@@ -59,6 +62,32 @@ describe('session', () => {
     const nameValue = `${SESSION_COOKIE}=${sealed}`;
     const attributes = '; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax';
     expect(Buffer.byteLength(nameValue + attributes)).toBeLessThan(4096);
+  });
+
+  it('한도는 4,096바이트이고 `이름=값`의 바이트를 잰다', () => {
+    expect(SESSION_COOKIE_LIMIT).toBe(4096);
+    expect(sessionCookieBytes('abc')).toBe(`${SESSION_COOKIE}=abc`.length);
+  });
+
+  it('토큰 합계 2,700자는 한도 안이라 봉한 값을 준다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sealed = await sealSessionCookie({ accessToken: 'a'.repeat(1700), refreshToken: 'r'.repeat(1000), expiresAt: 1_800_000_000 });
+    expect(sealed).not.toBeNull();
+    expect(sessionCookieBytes(sealed!)).toBeLessThanOrEqual(SESSION_COOKIE_LIMIT);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('토큰 합계 3,000자는 null이고 고정 문구와 바이트 수만 기록한다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sealed = await sealSessionCookie({ accessToken: 'A'.repeat(2000), refreshToken: 'R'.repeat(1000), expiresAt: 1_800_000_000 });
+    expect(sealed).toBeNull();
+    expect(error).toHaveBeenCalledTimes(1);
+    const [message, bytes] = error.mock.calls[0];
+    expect(message).toBe('세션 쿠키가 너무 큽니다');
+    expect(bytes).toBeGreaterThan(SESSION_COOKIE_LIMIT);
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/AAAA|RRRR/);
+    error.mockRestore();
   });
 
   it('쿠키 옵션: HttpOnly, Lax, 경로 /, 30일, http 주소면 Secure 아님', () => {

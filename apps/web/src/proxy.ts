@@ -6,7 +6,8 @@ import { refreshTokens } from './lib/oidc';
 export const proxy = proxyWith(refreshTokens);
 
 export const config = {
-  // Next의 정적 파일만 뺀다. `/api/*`는 빼지 않는다(세션이 없으면 401 JSON). `/login`, `/auth/*`는 matcher가 아니라
-  // proxy 안에서 정확한 경로로 거른다: 접두어 정규식은 `/login-anything` 같은 경로를 함께 빼기 쉽다.
-  matcher: ['/((?!_next/static/|_next/image$|favicon\\.ico$).*)'],
+  // Next의 정적 파일과 favicon만 뺀다(next/image를 쓰지 않아 `/_next/image`는 빼지 않는다). `/api/*`는 빼지 않는다(세션이
+  // 없으면 401 JSON). `/login`, `/auth/*`는 matcher가 아니라 proxy 안에서 정확한 경로로 거른다: 접두어 정규식은
+  // `/login-anything` 같은 경로를 함께 빼기 쉽다. 로그인 없이 받아야 하는 공개 파일을 새로 두면 여기에 따로 뺀다.
+  matcher: ['/((?!_next/static/|favicon\\.ico$).*)'],
 };

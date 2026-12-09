@@ -2,7 +2,7 @@ import 'server-only';
 import { NextResponse, type NextRequest } from 'next/server';
 import { env } from './env';
 import { refreshSession } from './refresh';
-import { SESSION_COOKIE, sealSession, sessionCookieOptions, unsealSession, type Session } from './session-cookie';
+import { SESSION_COOKIE, sealSessionCookie, sessionCookieOptions, unsealSession, type Session } from './session-cookie';
 
 /** 이 초 이하로 남으면 갱신한다. */
 const REFRESH_WITHIN_SECONDS = 60;
@@ -42,12 +42,20 @@ export function proxyWith(refresher: (refreshToken: string) => Promise<Session>)
     const remaining = session.expiresAt - Math.floor(Date.now() / 1000);
     if (remaining > REFRESH_WITHIN_SECONDS) return NextResponse.next();
 
-    const refreshed = await refreshSession(session, refresher);
-    if (!refreshed) return unauthenticated(request, true);
+    const outcome = await refreshSession(session, refresher);
+    if (!outcome.ok) {
+      // IdP가 거절했으면 로그아웃. 일시적 실패(연결, 시간 초과, 5xx)는 쿠키를 그대로 두고 지금 세션으로 넘긴다: 액세스
+      // 토큰이 아직 살아 있으면 그대로 되고, 이미 만료됐으면 API의 401이 /login으로 보낸다. 다음 요청이 다시 갱신한다.
+      return outcome.signedOut ? unauthenticated(request, true) : NextResponse.next();
+    }
+    const refreshed = outcome.session;
 
-    const sealed = await sealSession(refreshed);
-    // 이 요청 뒤의 페이지·Route Handler가 읽는 Cookie 헤더를 바꾼다. 바꾸지 않으면 이번 요청은 옛 액세스 토큰으로
-    // API를 부른다. `request.cookies.set`은 `request.headers`의 Cookie도 고치고, 그 헤더를 통째로 넘긴다.
+    // 새 토큰이 길어 쿠키가 브라우저 한도를 넘으면 두어도 버려진다: 로그아웃으로 본다(기록은 sealSessionCookie가 한다).
+    const sealed = await sealSessionCookie(refreshed);
+    if (sealed === null) return unauthenticated(request, true);
+    // 이 요청 뒤의 Route Handler가 읽는 Cookie 헤더를 바꾼다. 바꾸지 않으면 `/api/*`는 이번 요청에 옛 액세스 토큰으로
+    // API를 부른다(페이지는 Next가 proxy 응답의 Set-Cookie를 렌더의 cookies()에 합쳐 주어서 새 값을 본다).
+    // `request.cookies.set`은 `request.headers`의 Cookie도 고치고, 그 헤더를 통째로 넘긴다.
     request.cookies.set(SESSION_COOKIE, sealed);
     const response = NextResponse.next({ request: { headers: request.headers } });
     // 브라우저 쪽: 갱신할 때마다 maxAge를 다시 30일로(슬라이딩).
