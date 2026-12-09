@@ -21,11 +21,28 @@ export class ChatStreamError extends Error {
   }
 }
 
-/** 응답에서 상태와 `Retry-After-chat`(초, 0 이상의 정수)만 읽어 오류로 만든다. */
+/** 다시 보낼 수 있는 때로 받아들이는 가장 긴 대기(24시간). 그보다 길거나 이상한 값은 시간 없이 알린다. */
+const MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60;
+
+function validRetryAfter(seconds: number | undefined): number | undefined {
+  return seconds !== undefined && Number.isInteger(seconds) && seconds >= 0 && seconds <= MAX_RETRY_AFTER_SECONDS
+    ? seconds
+    : undefined;
+}
+
+/** 응답에서 상태와 `Retry-After-chat`(초, 0~86400의 정수)만 읽어 오류로 만든다. */
 export function chatHttpErrorFrom(response: Response): ChatHttpError {
-  const header = response.headers.get('retry-after-chat');
-  const seconds = header !== null && /^\d+$/.test(header.trim()) ? Number(header.trim()) : undefined;
+  const header = response.headers.get('retry-after-chat')?.trim();
+  const seconds = header !== undefined && /^\d{1,6}$/.test(header) ? validRetryAfter(Number(header)) : undefined;
   return new ChatHttpError(response.status, seconds);
+}
+
+/**
+ * 서버가 아무것도 하기 전에 거절했다(4xx: 길이, 로그인, 없는 대화, 답변 중, 한도). 이때만 질문이 저장되지 않았다고 본다.
+ * 5xx·네트워크 실패는 API가 질문을 저장했거나 Tool을 돌렸을 수 있다.
+ */
+export function isRejectedBeforeSending(error: unknown): boolean {
+  return error instanceof ChatHttpError && error.status >= 400 && error.status < 500;
 }
 
 const GENERIC = '문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.';
@@ -46,10 +63,9 @@ export function chatErrorMessage(error: unknown, now: Date = new Date()): string
     case 409:
       return '이미 답변을 쓰고 있습니다. 끝난 뒤에 다시 보내 주세요.';
     case 429: {
-      const when =
-        error.retryAfterSeconds === undefined
-          ? '잠시 뒤에'
-          : `${kstTime(new Date(now.getTime() + error.retryAfterSeconds * 1000))} 이후에`;
+      // 렌더 중에 부르므로 던지지 않는다: 이상한 값(무한, 음수, 24시간 초과)은 시간 없이.
+      const seconds = validRetryAfter(error.retryAfterSeconds);
+      const when = seconds === undefined ? '잠시 뒤에' : `${kstTime(new Date(now.getTime() + seconds * 1000))} 이후에`;
       return `한 시간에 보낼 수 있는 메시지를 다 썼습니다. ${when} 다시 보낼 수 있습니다.`;
     }
     default:

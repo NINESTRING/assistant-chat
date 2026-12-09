@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type Keybo
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Conversation, ConversationDetail } from '@/lib/api-types';
-import { chatErrorMessage, chatHttpErrorFrom } from './chat-error';
+import { chatErrorMessage, chatHttpErrorFrom, isRejectedBeforeSending } from './chat-error';
 import { useChatPanel } from './chat-context';
 import { toUIMessages, type ChatMessage } from './history';
 import { MessageList } from './message-list';
@@ -112,18 +112,28 @@ function ChatConversation({
   // 대화 id는 transport가 가진다. 새 대화는 첫 전송 직전에 채운다(adopt).
   const [transport] = useState(() => new ConversationTransport(conversationId));
   const [input, setInput] = useState('');
-  const [creating, setCreating] = useState(false);
+  // 보내기를 누른 순간부터 답변이 끝날 때까지(대화 만들기 포함). 렌더를 기다리지 않는 사본이 ref다.
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [createError, setCreateError] = useState<unknown>(null);
   const createAbort = useRef<AbortController | null>(null);
+  // 이 턴의 오류. onError가 onFinish보다 먼저 불린다.
+  const turnError = useRef<unknown>(null);
 
   const { messages, status, error, sendMessage, stop, setMessages } = useChat<ChatMessage>({
     messages: initialMessages,
     transport,
     // 턴이 끝나면(다 받음, 오류, 중단 모두) 한 번 불린다: 본문의 데이터와 사이드바 대화 목록(서버 컴포넌트)을 다시 그린다.
+    onError: (failure) => {
+      turnError.current = failure;
+    },
     onFinish: ({ isError, messages: all }) => {
       const last = all.at(-1);
-      if (isError && last?.role === 'user') {
-        // 답이 하나도 오지 않은 채 실패한 질문은 서버에 저장되지 않았다: 목록에서 빼고 입력란으로 돌려준다.
+      const rejected = isError && isRejectedBeforeSending(turnError.current);
+      turnError.current = null;
+      if (rejected && last?.role === 'user') {
+        // 서버가 아무것도 하기 전에 거절한(4xx) 질문만 목록에서 빼고 입력란으로 돌려준다. 5xx·네트워크 실패는 API가
+        // 질문을 저장했거나 Tool을 돌렸을 수 있어 그대로 둔다: 다시 보내면 쓰기가 두 번 될 수 있다.
         const text = last.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
         setMessages((current) => (current.at(-1)?.id === last.id ? current.slice(0, -1) : current));
         setInput((current) => (current === '' ? text : current));
@@ -133,45 +143,61 @@ function ChatConversation({
   });
 
   const answering = status === 'submitted' || status === 'streaming';
-  const busy = creating || answering;
+  const busy = sending || answering;
 
   // 답변 중에는 다른 대화로 바꾸지 못하게 알린다: 이 컴포넌트가 내려가면 useChat이 답변을 끊는다.
   useEffect(() => {
     reportBusy(busy);
   }, [busy, reportBusy]);
-  useEffect(() => () => reportBusy(false), [reportBusy]);
+  useEffect(
+    () => () => {
+      reportBusy(false);
+      // 내려가면 대화 만들기를 끊는다: 아무도 그리지 않는 대화에 몰래 보내지 않는다.
+      createAbort.current?.abort();
+    },
+    [reportBusy],
+  );
 
   async function send(raw: string) {
     const text = raw.trim();
-    if (text === '' || busy) return;
+    if (text === '' || busy || sendingRef.current) return;
+    // 렌더를 기다리지 않고 바로 알린다: 같은 틱에 다른 대화를 열려 해도 막힌다.
+    sendingRef.current = true;
+    reportBusy(true);
+    setSending(true);
     setCreateError(null);
     setInput('');
-    if (transport.conversationId === null) {
-      const controller = new AbortController();
-      createAbort.current = controller;
-      setCreating(true);
-      try {
-        const response = await fetch('/api/conversations', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ title: titleOf(text) }),
-          signal: controller.signal,
-        });
-        if (!response.ok) throw chatHttpErrorFrom(response);
-        const conversation = (await response.json()) as Pick<Conversation, 'id'>;
-        transport.adopt(conversation.id);
-        adoptConversation(conversation.id);
-      } catch (failure) {
-        // 중단을 누른 것이면 오류를 보이지 않는다. 어느 쪽이든 쓴 글은 입력란에 남긴다.
-        if (!controller.signal.aborted) setCreateError(failure);
-        setInput((current) => (current === '' ? raw : current));
-        return;
-      } finally {
-        createAbort.current = null;
-        setCreating(false);
+    try {
+      if (transport.conversationId === null) {
+        const controller = new AbortController();
+        createAbort.current = controller;
+        try {
+          const response = await fetch('/api/conversations', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ title: titleOf(text) }),
+            signal: controller.signal,
+          });
+          if (!response.ok) throw chatHttpErrorFrom(response);
+          const conversation = (await response.json()) as Pick<Conversation, 'id'>;
+          // 그 사이 중단을 눌렀거나 패널이 내려갔으면 보내지 않는다.
+          if (controller.signal.aborted) throw new DOMException('aborted', 'AbortError');
+          transport.adopt(conversation.id);
+          adoptConversation(conversation.id);
+        } catch (failure) {
+          // 메시지는 보내지 않았다. 중단(또는 내려감)이면 오류를 보이지 않는다. 쓴 글은 입력란에 남긴다.
+          if (!controller.signal.aborted) setCreateError(failure);
+          setInput((current) => (current === '' ? raw : current));
+          return;
+        } finally {
+          createAbort.current = null;
+        }
       }
+      await sendMessage({ text });
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
-    await sendMessage({ text });
   }
 
   // `startWith`로 받은 글은 한 번만 꺼내 보낸다. Strict Mode가 이펙트를 두 번 돌려도 두 번째 consumePending은 null이다.

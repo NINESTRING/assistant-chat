@@ -67,3 +67,20 @@ test('응답에서 상태와 Retry-After-chat만 읽는다(본문은 읽지 않�
   expect(chatHttpErrorFrom(new Response(null, { status: 429, headers: { 'Retry-After-chat': '-5' } })).retryAfterSeconds).toBeUndefined();
   expect(chatHttpErrorFrom(new Response(null, { status: 409 })).retryAfterSeconds).toBeUndefined();
 });
+
+test('Retry-After-chat가 이상하거나 24시간보다 길면 시간 없이 보이고 던지지 않는다', () => {
+  const noTime = '한 시간에 보낼 수 있는 메시지를 다 썼습니다. 잠시 뒤에 다시 보낼 수 있습니다.';
+  for (const value of ['1e15', '-5', 'abc', '86401', '9'.repeat(30), '']) {
+    const error = chatHttpErrorFrom(new Response(null, { status: 429, headers: { 'Retry-After-chat': value } }));
+    expect(error.retryAfterSeconds, value).toBeUndefined();
+    expect(chatErrorMessage(error)).toBe(noTime);
+  }
+  // 생성자에 바로 넣은 값도 렌더 중에 던지지 않는다.
+  for (const seconds of [1e15, -5, Number.NaN, Number.POSITIVE_INFINITY, 86401]) {
+    expect(chatErrorMessage(new ChatHttpError(429, seconds)), String(seconds)).toBe(noTime);
+  }
+  // 상한(24시간)은 받아들인다.
+  const day = chatHttpErrorFrom(new Response(null, { status: 429, headers: { 'Retry-After-chat': '86400' } }));
+  expect(day.retryAfterSeconds).toBe(86400);
+  expect(chatErrorMessage(day, new Date('2026-12-09T05:10:00Z'))).toContain('14:10 이후에');
+});

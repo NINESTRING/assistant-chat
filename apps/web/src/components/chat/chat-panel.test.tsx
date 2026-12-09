@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { StoredMessage } from '@/lib/api-types';
 import { ChatProvider, useChatPanel, type ChatPanelState } from './chat-context';
 import { ChatPanel } from './chat-panel';
-import { deferred, detail, sse, textChunks } from './chat-test-stream';
+import { deferred, detail, sse, textChunks, expectRefreshedOnce } from './chat-test-stream';
 
 const refresh = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
@@ -117,7 +117,7 @@ test('Tool이 도는 동안 문구 한 줄을 보인다', async () => {
   expect(await screen.findByText('(fake) 일정 0건')).toBeTruthy();
   expect(screen.getByText('일정 조회 완료')).toBeTruthy();
   expect(screen.queryByText('일정 조회 중')).toBeNull();
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  await expectRefreshedOnce(refresh);
   // Tool 입력·출력은 그리지 않는다.
   expect(screen.queryByText(/schedules/)).toBeNull();
 });
@@ -145,7 +145,7 @@ test('답변 중에는 입력이 막히고 중단이 보인다', async () => {
   expect(messagePosts()[0].signal?.aborted).toBe(true);
   expect(screen.getByText('쓰는 중인 답')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '중단' })).toBeNull();
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  await expectRefreshedOnce(refresh);
   gate.resolve();
 });
 
@@ -158,10 +158,32 @@ test('오류 뒤에도 refresh를 부른다', async () => {
   await userEvent.type(box, '다시 보낼 글{Enter}');
 
   expect((await screen.findByRole('alert')).textContent).toBe('이미 답변을 쓰고 있습니다. 끝난 뒤에 다시 보내 주세요.');
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-  // 보낸 글은 잃지 않는다: 저장되지 않은 질문은 입력란으로 돌아온다.
+  await expectRefreshedOnce(refresh);
+  // 서버가 거절한(4xx) 질문은 저장되지 않았다: 목록에서 빼고 입력란으로 돌려준다.
   expect((box as HTMLTextAreaElement).value).toBe('다시 보낼 글');
+  expect(screen.queryByText('다시 보낼 글', { selector: 'p' })).toBeNull(); // 말풍선이 없다
   expect(screen.queryByText('secret')).toBeNull();
+});
+
+test('서버가 받았을 수 있는 실패(5xx, 네트워크)는 질문을 목록에 남기고 입력란으로 돌려주지 않는다', async () => {
+  for (const fail of [
+    () => Response.json({ error: 'unreachable' }, { status: 502 }),
+    () => {
+      throw new TypeError('Failed to fetch');
+    },
+  ]) {
+    respond = (call) => (call.url === '/api/conversations/c1' ? Response.json(detail('c1')) : fail());
+    const box = await openC1();
+    await userEvent.type(box, '일정 넣어 줘{Enter}');
+
+    expect((await screen.findByRole('alert')).textContent).toBe('문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.');
+    await expectRefreshedOnce(refresh);
+    expect(screen.getByText('일정 넣어 줘', { selector: 'p' })).toBeTruthy(); // 말풍선이 남는다
+    expect((box as HTMLTextAreaElement).value).toBe('');
+    cleanup();
+    refresh.mockReset();
+    calls = [];
+  }
 });
 
 test('스트림 안의 오류 문구는 서버가 준 그대로 보이고 refresh를 부른다', async () => {
@@ -179,7 +201,7 @@ test('스트림 안의 오류 문구는 서버가 준 그대로 보이고 refres
   expect((await screen.findByRole('alert')).textContent).toBe('비서를 지금 쓸 수 없습니다. 잠시 뒤에 다시 시도해 주세요.');
   expect(screen.getByText('앞부분')).toBeTruthy();
   expect(screen.getByText('안녕')).toBeTruthy();
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  await expectRefreshedOnce(refresh);
 });
 
 test('429는 한국 시각으로 다시 보낼 수 있는 때를 알린다', async () => {
@@ -190,7 +212,7 @@ test('429는 한국 시각으로 다시 보낼 수 있는 때를 알린다', asy
   const box = await openC1();
   await userEvent.type(box, '안녕{Enter}');
   expect((await screen.findByRole('alert')).textContent).toMatch(/^한 시간에 보낼 수 있는 메시지를 다 썼습니다\. \d\d:\d\d 이후에/);
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  await expectRefreshedOnce(refresh);
 });
 
 test('새 대화는 첫 전송 때 만들고 그 id로 보낸다(Strict Mode에서도 한 번만)', async () => {
@@ -212,7 +234,7 @@ test('새 대화는 첫 전송 때 만들고 그 id로 보낸다(Strict Mode에�
   expect(messagePosts()).toHaveLength(1);
   expect(messagePosts()[0]).toMatchObject({ url: '/api/conversations/new-1/messages', body: { text: title } });
   expect(panel.conversationId).toBe('new-1');
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  await expectRefreshedOnce(refresh);
   expect(messagePosts()).toHaveLength(1);
 });
 
