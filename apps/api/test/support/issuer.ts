@@ -11,6 +11,7 @@ export interface TestIssuer {
   token(overrides?: { sub?: string | null; iss?: string; aud?: string; exp?: number; typ?: string }): Promise<string>;
   /** 다른 키로 서명한 토큰. */
   forged(sub?: string): Promise<string>;
+  /** 이미 닫혔으면 아무것도 하지 않는다. */
   close(): Promise<void>;
 }
 
@@ -56,7 +57,11 @@ export async function startIssuer(): Promise<TestIssuer> {
     audience,
     token: async (overrides) => sign(signing.privateKey, overrides),
     forged: async (sub) => sign(forger.privateKey, { sub }),
-    close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+    // A spec that takes the issuer down closes it before its afterAll does.
+    close: () =>
+      server.listening
+        ? new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+        : Promise.resolve(),
   };
 }
 
