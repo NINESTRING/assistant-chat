@@ -23,12 +23,22 @@ export function titleOf(text: string): string {
 }
 
 /**
- * 대화 패널의 본문: 메시지와 입력. 대화 한 벌(`session`)마다 상태를 새로 만든다. 지난 대화는 `GET /api/conversations/:id`로
+ * 대화 패널의 본문: 메시지와 입력. 대화 한 벌(`session`)마다 상태를 새로 만든다. 패널을 닫거나 화면 폭이 바뀌어도 내려가지
+ * 않는다(ChatPanelSlot이 늘 그려 둔다): 내려가면 useChat이 답변을 끊기 때문이다. 지난 대화는 `GET /api/conversations/:id`로
  * 불러오고, 새 대화는 첫 전송 때 만든다. 브라우저의 호출은 모두 같은 출처의 `/api/*`로 간다.
  */
 export function ChatPanel() {
-  const { session, conversationId } = useChatPanel();
-  return <ChatSession key={session} conversationId={conversationId} />;
+  const { session, conversationId, switchBlocked } = useChatPanel();
+  return (
+    <>
+      {switchBlocked && (
+        <p role="status" className="shrink-0 border-b bg-muted px-3 py-2 text-xs text-muted-foreground">
+          답변이 끝난 뒤에 다른 대화를 열 수 있습니다.
+        </p>
+      )}
+      <ChatSession key={session} conversationId={conversationId} />
+    </>
+  );
 }
 
 function ChatSession({ conversationId }: { conversationId: string | null }) {
@@ -97,7 +107,7 @@ function ChatConversation({
   conversationId: string | null;
   initialMessages: ChatMessage[];
 }) {
-  const { consumePending, adoptConversation } = useChatPanel();
+  const { consumePending, adoptConversation, reportBusy } = useChatPanel();
   const router = useRouter();
   // 대화 id는 transport가 가진다. 새 대화는 첫 전송 직전에 채운다(adopt).
   const [transport] = useState(() => new ConversationTransport(conversationId));
@@ -124,6 +134,12 @@ function ChatConversation({
 
   const answering = status === 'submitted' || status === 'streaming';
   const busy = creating || answering;
+
+  // 답변 중에는 다른 대화로 바꾸지 못하게 알린다: 이 컴포넌트가 내려가면 useChat이 답변을 끊는다.
+  useEffect(() => {
+    reportBusy(busy);
+  }, [busy, reportBusy]);
+  useEffect(() => () => reportBusy(false), [reportBusy]);
 
   async function send(raw: string) {
     const text = raw.trim();

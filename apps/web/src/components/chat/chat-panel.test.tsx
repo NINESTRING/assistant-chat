@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createUIMessageStream, createUIMessageStreamResponse, type UIMessageChunk } from 'ai';
 import { StrictMode, useEffect } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { ConversationDetail, StoredMessage } from '@/lib/api-types';
+import type { StoredMessage } from '@/lib/api-types';
 import { ChatProvider, useChatPanel, type ChatPanelState } from './chat-context';
 import { ChatPanel } from './chat-panel';
+import { deferred, detail, sse, textChunks } from './chat-test-stream';
 
 const refresh = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
@@ -49,32 +49,6 @@ afterEach(() => {
   expect(consoleError).not.toHaveBeenCalled();
   consoleError.mockRestore();
 });
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => (resolve = r));
-  return { promise, resolve };
-}
-
-/** apps/api가 `toUIMessageStreamResponse`로 보내는 것과 같은 UI 메시지 스트림(SSE). `ai` 패키지가 만든다. */
-function sse(script: (write: (chunk: UIMessageChunk) => void) => Promise<void> | void): Response {
-  return createUIMessageStreamResponse({
-    stream: createUIMessageStream({ execute: async ({ writer }) => script((chunk) => writer.write(chunk)) }),
-  });
-}
-
-function textChunks(text: string, id = 't1'): UIMessageChunk[] {
-  return [
-    { type: 'text-start', id },
-    { type: 'text-delta', id, delta: text },
-    { type: 'text-end', id },
-  ];
-}
-
-function detail(id: string, messages: StoredMessage[] = []): ConversationDetail {
-  const at = '2026-12-09T00:00:00.000Z';
-  return { id, ownerId: 'o', title: '대화', answeringUntil: null, createdAt: at, updatedAt: at, messages };
-}
 
 // 테스트가 패널 상태를 읽고 부르는 손잡이. 렌더 중에 바깥 변수를 바꾸지 않도록 이펙트에서 채운다.
 const handle: { current?: ChatPanelState } = {};
@@ -317,4 +291,26 @@ test('지난 대화를 못 불러오면 오류와 다시 시도를 보인다', a
   await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
   expect(await screen.findByRole('textbox', { name: '메시지' })).toBeTruthy();
   expect(attempts).toBe(2);
+});
+
+test('결과 없이 끝난 Tool은 중단, 문구가 no result인 진짜 오류는 실패로 보인다', async () => {
+  const at = '2026-12-09T00:00:00.000Z';
+  await openC1([
+    { role: 'user', content: '일정 지우고 보여 줘', createdAt: at },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', toolCallId: 'a', toolName: 'delete-schedule', input: {} },
+        { type: 'tool-call', toolCallId: 'b', toolName: 'list-schedules', input: {} },
+      ],
+      createdAt: at,
+    },
+    {
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: 'a', toolName: 'delete-schedule', output: { type: 'error-text', value: 'no result' } }],
+      createdAt: at,
+    },
+  ]);
+  expect(screen.getByText('일정 삭제 실패')).toBeTruthy();
+  expect(screen.getByText('일정 조회 중단')).toBeTruthy();
 });

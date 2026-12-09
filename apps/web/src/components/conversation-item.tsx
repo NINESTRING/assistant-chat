@@ -8,10 +8,12 @@ import { useChatPanel } from './chat/chat-context';
 
 /**
  * 대화 기록 한 줄. 누르면 오른쪽 패널에서 그 대화를 연다. 제목은 텍스트로만 그린다.
- * 삭제는 확인을 받고 `DELETE`한 뒤 목록(서버 컴포넌트)을 다시 그린다. 미리 지워 보이지 않는다.
+ * 삭제는 확인을 받고 `DELETE`한 뒤 목록(서버 컴포넌트)을 다시 그린다. 미리 지워 보이지 않는다. 답변 중인 대화는 지울 수 없다.
  */
 export function ConversationItem({ id, title }: { id: string; title: string }) {
-  const { open, conversationId, openConversation, forgetConversation } = useChatPanel();
+  const { open, conversationId, busy, openConversation, forgetConversation } = useChatPanel();
+  // 답변 중인 대화는 지우지 못한다: 지우면 패널이 그 대화를 비우며 답변을 끊는다.
+  const answering = busy && conversationId === id;
   const { setOpenMobile } = useSidebar();
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
@@ -46,7 +48,7 @@ export function ConversationItem({ id, title }: { id: string; title: string }) {
       >
         <span>{title}</span>
       </SidebarMenuButton>
-      <SidebarMenuAction type="button" showOnHover aria-label={`${title} 삭제`} disabled={deleting} onClick={() => void remove()}>
+      <SidebarMenuAction type="button" showOnHover aria-label={`${title} 삭제`} disabled={deleting || answering} onClick={() => void remove()}>
         <Trash2Icon />
       </SidebarMenuAction>
       {failed && (

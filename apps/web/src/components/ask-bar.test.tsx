@@ -4,12 +4,13 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { AskBar } from './ask-bar';
 
-const startWith = vi.fn();
+const startWith = vi.fn<(text: string) => boolean>(() => true);
 vi.mock('./chat/chat-context', () => ({ useChatPanel: () => ({ startWith }) }));
 
 afterEach(() => {
   cleanup();
-  startWith.mockClear();
+  startWith.mockReset();
+  startWith.mockImplementation(() => true);
 });
 
 test('AskBar는 앞뒤 공백을 뺀 글로 startWith를 부르고 입력을 비운다', async () => {
@@ -35,4 +36,13 @@ test('AskBar는 빈 글이나 공백만 있으면 아무것도 하지 않는다'
   await userEvent.type(input, '   {Enter}');
   expect(startWith).not.toHaveBeenCalled();
   expect((input as HTMLInputElement).value).toBe('   ');
+});
+
+test('답변 중이라 새 대화를 시작하지 못하면 쓴 글을 남긴다', async () => {
+  startWith.mockImplementation(() => false);
+  render(<AskBar />);
+  const input = screen.getByPlaceholderText('비서에게 묻기…');
+  await userEvent.type(input, '다음 질문{Enter}');
+  expect(startWith).toHaveBeenCalledExactlyOnceWith('다음 질문');
+  expect((input as HTMLInputElement).value).toBe('다음 질문');
 });

@@ -11,8 +11,16 @@ type ChatPart = ChatMessage['parts'][number];
 /** apps/api `src/chat/turn-log.ts`의 `INTERRUPTED_NOTE`와 같은 문구. 끊긴 턴 끝에 assistant 텍스트로 저장된다. */
 export const INTERRUPTED_NOTE = '(이 답변은 중간에 끊겼습니다. 위 작업은 이미 실행되었으니 다시 실행하지 마세요.)';
 
-/** 결과 없이 끝난 Tool 호출(답변이 끊겨 결과가 저장되지 않음)의 errorText. 화면은 이것을 "… 중단"으로 보인다. */
-export const TOOL_NO_RESULT = 'no result';
+/**
+ * 결과 없이 끝난 Tool 호출(답변이 끊겨 결과가 저장되지 않음)에 붙이는 표시. part의 `toolMetadata`에 둔다: apps/api는
+ * 이 필드를 보내지 않으므로 스트림이나 진짜 Tool 오류 문구와 겹치지 않는다. 화면은 이것을 "… 중단"으로 보인다.
+ */
+const NO_RESULT_KEY = 'assistant-chat:no-result';
+
+/** history가 결과 없는 호출로 표시한 Tool part인가. */
+export function hasNoResult(part: ChatPart): boolean {
+  return 'toolMetadata' in part && part.toolMetadata?.[NO_RESULT_KEY] === true;
+}
 
 interface ToolCallPart {
   type: 'tool-call';
@@ -57,7 +65,8 @@ function finish(draft: Draft): ChatMessage {
       toolCallId,
       state: 'output-error',
       input: call.input,
-      errorText: TOOL_NO_RESULT,
+      errorText: '',
+      toolMetadata: { [NO_RESULT_KEY]: true },
     };
   }
   return { id: draft.id, role: 'assistant', parts: draft.parts };

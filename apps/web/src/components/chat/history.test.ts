@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ConversationDetail, StoredMessage } from '@/lib/api-types';
-import { INTERRUPTED_NOTE, toUIMessages } from './history';
+import { INTERRUPTED_NOTE, hasNoResult, toUIMessages } from './history';
 
 function detail(messages: StoredMessage[]): ConversationDetail {
   return {
@@ -127,7 +127,24 @@ test('실패한 Tool 결과는 오류 상태, 결과 없는 호출은 끝난 오
   expect(messages[1].parts).toEqual([
     expect.objectContaining({ type: 'tool-delete-transaction', state: 'output-error', errorText: 'There is no transaction 999999' }),
     expect.objectContaining({ type: 'tool-list-schedules', state: 'output-error' }),
-  ]);
+  ]);  // 결과 없는 호출만 표시가 붙는다. 진짜 Tool 오류는 문구가 무엇이든 표시가 없다.
+  expect(messages[1].parts.map(hasNoResult)).toEqual([false, true]);
+});
+
+test('Tool 오류 문구가 우연히 no result여도 결과 없는 호출로 보지 않는다', () => {
+  const messages = toUIMessages(
+    detail([
+      { role: 'user', content: '일정', createdAt: at },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'a', toolName: 'list-schedules', input: {} }], createdAt: at },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: 'a', toolName: 'list-schedules', output: { type: 'error-text', value: 'no result' } }],
+        createdAt: at,
+      },
+    ]),
+  );
+  expect(messages[1].parts[0]).toMatchObject({ state: 'output-error', errorText: 'no result' });
+  expect(hasNoResult(messages[1].parts[0])).toBe(false);
 });
 
 test('모르는 part와 system 메시지는 건너뛰고, 연속 턴의 id는 고유하다', () => {

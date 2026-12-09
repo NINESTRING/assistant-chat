@@ -85,6 +85,36 @@ test('adoptConversation은 새로 만든 대화의 id를 두되 session과 보�
   expect(result.current.pendingText).toBe('안녕');
 });
 
+test('답변 중에는 다른 대화를 열거나 새 대화를 시작하지 않고 패널만 열어 알린다', () => {
+  const { result } = setup();
+  act(() => result.current.openConversation('c1'));
+  act(() => result.current.reportBusy(true));
+  act(() => result.current.close());
+  const session = result.current.session;
+
+  act(() => result.current.openConversation('c2'));
+  expect(result.current).toMatchObject({ open: true, conversationId: 'c1', session, switchBlocked: true });
+
+  let started = true;
+  act(() => {
+    started = result.current.startWith('새 질문');
+  });
+  expect(started).toBe(false);
+  expect(result.current).toMatchObject({ conversationId: 'c1', session, pendingText: null });
+
+  act(() => result.current.forgetConversation('c1'));
+  expect(result.current.conversationId).toBe('c1');
+
+  // 같은 대화를 다시 여는 것은 막지 않는다.
+  act(() => result.current.openConversation('c1'));
+  expect(result.current.session).toBe(session);
+
+  act(() => result.current.reportBusy(false));
+  expect(result.current.switchBlocked).toBe(false);
+  act(() => result.current.openConversation('c2'));
+  expect(result.current.conversationId).toBe('c2');
+});
+
 test('forgetConversation은 열린 대화일 때만 새 대화로 비운다', () => {
   const { result } = setup();
   act(() => result.current.openConversation('c1'));

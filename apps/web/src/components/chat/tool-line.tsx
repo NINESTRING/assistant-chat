@@ -1,6 +1,5 @@
 import { CheckIcon, CircleSlashIcon, LoaderCircleIcon, XIcon } from 'lucide-react';
 import type { ChatMessage } from './history';
-import { TOOL_NO_RESULT } from './history';
 import { toolDoneLabel, toolFailedLabel, toolLabel, toolStoppedLabel } from './tool-labels';
 
 type ToolState = Extract<ChatMessage['parts'][number], { toolCallId: string }>['state'];
@@ -12,12 +11,13 @@ type ToolState = Extract<ChatMessage['parts'][number], { toolCallId: string }>['
 export function ToolLine({
   name,
   state,
-  errorText,
+  noResult,
   answering,
 }: {
   name: string;
   state: ToolState;
-  errorText?: string;
+  /** history가 결과 없이 끝난 호출로 표시했다(`hasNoResult`) */
+  noResult: boolean;
   /** 이 Tool이 든 답변이 아직 오는 중인가 */
   answering: boolean;
 }) {
@@ -26,7 +26,7 @@ export function ToolLine({
   if (state === 'output-available') {
     icon = <CheckIcon aria-hidden />;
     label = toolDoneLabel(name);
-  } else if (state === 'output-error' && errorText === TOOL_NO_RESULT) {
+  } else if (noResult) {
     icon = <CircleSlashIcon aria-hidden />;
     label = toolStoppedLabel(name);
   } else if (state === 'output-error' || state === 'output-denied') {

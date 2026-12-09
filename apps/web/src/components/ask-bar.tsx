@@ -15,8 +15,8 @@ export function AskBar() {
     event.preventDefault();
     const trimmed = text.trim();
     if (trimmed === '') return;
-    startWith(trimmed);
-    setText('');
+    // 답변 중이면 새 대화를 시작하지 않는다(패널이 알린다): 쓴 글은 그대로 둔다.
+    if (startWith(trimmed)) setText('');
   }
 
   return (

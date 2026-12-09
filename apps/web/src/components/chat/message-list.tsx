@@ -2,7 +2,7 @@
 
 import { getToolName, isToolUIPart } from 'ai';
 import { useEffect, useRef } from 'react';
-import type { ChatMessage } from './history';
+import { hasNoResult, type ChatMessage } from './history';
 import { ToolLine } from './tool-line';
 
 const INCOMPLETE = '답변이 끝까지 작성되지 않았습니다.';
@@ -93,7 +93,7 @@ function AssistantMessage({ message, answering, failed }: { message: ChatMessage
           key={part.toolCallId}
           name={getToolName(part)}
           state={part.state}
-          errorText={part.state === 'output-error' ? part.errorText : undefined}
+          noResult={hasNoResult(part)}
           answering={answering}
         />
       );
