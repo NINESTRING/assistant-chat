@@ -30,6 +30,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export default async function SpendingPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const now = new Date(); // 요청 때의 한국 시간 이번 달
   const params = spendingParams(await searchParams, now);
+  const currentMonth = kstMonth(now);
   const { month, from, to, text, category } = params;
   const [comparison, summary, transactions, recurring] = await Promise.all([
     apiGet<SpendingComparison>('/spending/compare', { month }),
@@ -44,12 +45,19 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-4">
           <h1 className="text-2xl font-semibold">지출</h1>
-          <MonthPicker month={month} currentMonth={kstMonth(now)} />
+          <MonthPicker month={month} currentMonth={currentMonth} />
         </div>
-        <AnalyzeButton month={month} />
+        <AnalyzeButton month={month} currentMonth={currentMonth} />
       </div>
 
-      <Section title="총지출">{comparison.ok ? <SpendingTotal comparison={comparison.data} /> : <LoadError />}</Section>
+      <Section title="총지출">
+        {comparison.ok ? (
+          // 건수를 받지 못했으면 합계를 그대로 보인다.
+          <SpendingTotal comparison={comparison.data} empty={summary.ok && summary.data.count === 0} />
+        ) : (
+          <LoadError />
+        )}
+      </Section>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="카테고리별">
