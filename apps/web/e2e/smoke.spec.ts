@@ -72,9 +72,9 @@ test('지출 페이지의 달 이동', async ({ page }) => {
 test('빈 달은 기록이 없습니다', async ({ page }) => {
   await page.goto(`/spending?month=${facts.emptyMonth}`);
   await expect(page.getByRole('navigation', { name: '달 선택' }).getByText(monthLabel(facts.emptyMonth))).toBeVisible();
-  // 카테고리, 가맹점, 거래, 정기 결제 블록
-  await expect(page.getByText('기록이 없습니다', { exact: true })).toHaveCount(4);
-  await expect(page.getByText('0원', { exact: true }).first()).toBeVisible();
+  // 총지출(0원이 아니라), 카테고리, 가맹점, 거래, 정기 결제 블록
+  await expect(page.getByText('기록이 없습니다', { exact: true })).toHaveCount(5);
+  await expect(page.getByText('0원', { exact: true })).toHaveCount(0);
 });
 
 test('일정을 물으면 답이 스트리밍되고 조회 문구가 보인다', async ({ page }) => {
@@ -85,7 +85,11 @@ test('일정을 물으면 답이 스트리밍되고 조회 문구가 보인다',
   await ask(page, '다가오는 일정 알려줘');
   const response = await streamed;
   expect(response.status()).toBe(200);
-  expect(response.headers()['content-type']).toContain('text/event-stream');
+  const headers = await response.allHeaders();
+  expect(headers['content-type']).toContain('text/event-stream');
+  // no-store를 더해도 no-transform이 있어 압축되지 않는다(Next의 compression은 no-transform만 본다).
+  expect(headers['cache-control']).toBe('no-cache, no-store, no-transform');
+  expect(headers['content-encoding']).toBeUndefined();
 
   const panel = panelOf(page);
   await expect(panel).toBeVisible();
@@ -266,8 +270,24 @@ test('답변 중에 패널을 닫아도 답변은 끝까지 온다', async ({ pa
   // 답이 흐르기 시작했지만 끝나지 않았을 때 닫는다(80낱말 × 40ms ≈ 3초).
   await expect(panel.getByText(`(fake) 긴 답변 ${stamp}`)).toBeVisible();
   await expect(panel.getByText('낱말80', { exact: false })).toHaveCount(1); // 질문 말풍선에만 있다
+  // 닫기를 누른 그 순간의 패널 글을 남긴다(캡처 단계라 닫는 처리보다 먼저 돈다).
+  await page.evaluate(() => {
+    document.addEventListener(
+      'click',
+      (event) => {
+        if (!(event.target as Element).closest('button[aria-label="닫기"]')) return;
+        const text = document.querySelector('aside[aria-label="비서와 대화"]')?.textContent ?? '';
+        (window as unknown as { e2eTextAtClose: string }).e2eTextAtClose = text;
+      },
+      { capture: true },
+    );
+  });
   await panel.getByRole('button', { name: '닫기' }).click();
   await expect(panel).toBeHidden();
+  // 닫는 순간 답은 아직 흐르는 중이었다: 답이 시작됐고, 마지막 낱말은 질문 말풍선에만 있다.
+  const atClose = await page.evaluate(() => (window as unknown as { e2eTextAtClose?: string }).e2eTextAtClose ?? '');
+  expect(atClose).toContain(`(fake) 긴 답변 ${stamp}`);
+  expect(atClose.split('낱말80').length - 1, '닫을 때 답이 이미 끝나 있었다').toBe(1);
 
   // 턴이 끝나면 사이드바 목록이 다시 그려진다. 그 대화를 누르면 같은 패널이 다시 열린다.
   const item = page.getByRole('button', { name: title, exact: true });
@@ -326,4 +346,87 @@ test('지출과 운동 차트가 막대를 그린다', async ({ page }) => {
       )
       .toBeGreaterThanOrEqual(2);
   }
+});
+
+test('답변 중에 필터를 제출해도 답이 끝까지 온다', async ({ page }) => {
+  const stamp = Date.now();
+  const words = Array.from({ length: 80 }, (_, index) => `낱말${index + 1}`);
+  const question = `필터 중 답변 ${stamp} ${words.join(' ')}`;
+  await page.goto(`/spending?month=${facts.month}`);
+  await expect(page.getByText(facts.monthTotal, { exact: true }).first()).toBeVisible();
+  // 문서를 다시 불러오면 이 표시가 사라진다.
+  await page.evaluate(() => ((window as unknown as { e2eMarker: boolean }).e2eMarker = true));
+
+  await ask(page, question);
+  const panel = panelOf(page);
+  await expect(panel.getByText(`(fake) 필터 중 답변 ${stamp}`)).toBeVisible();
+  await expect(panel.getByText('낱말80', { exact: false })).toHaveCount(1); // 아직 답이 끝나지 않았다
+
+  const search = page.getByRole('search');
+  await search.getByLabel('가맹점').fill('스타벅스');
+  await search.getByRole('button', { name: '검색' }).click();
+  await expect(page).toHaveURL((url) => url.pathname === '/spending' && url.searchParams.get('text') === '스타벅스');
+  // 거래 내역 표만 걸러진다(많이 쓴 가맹점 표는 이 달 전체라 그대로다).
+  const transactions = page.locator('[data-slot="card"]', { has: page.getByText('거래 내역', { exact: true }) });
+  await expect(transactions.getByRole('cell', { name: '이마트' })).toHaveCount(0);
+  await expect(transactions.getByRole('cell', { name: /^스타벅스/ })).toHaveCount(2);
+  expect(await page.evaluate(() => (window as unknown as { e2eMarker?: boolean }).e2eMarker)).toBe(true);
+
+  await expect(panel.getByText(`(fake) ${question}`, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await waitForTurnEnd(page);
+  await expect(panel.getByText('끊긴 답변')).toHaveCount(0);
+  await expect(panel.getByText('답변이 끝까지 작성되지 않았습니다.')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { e2eMarker?: boolean }).e2eMarker)).toBe(true);
+});
+
+test('아래 입력에 붙여 넣은 여러 줄이 줄바꿈 그대로 간다', async ({ page }) => {
+  const lines = [`카드 명세 ${Date.now()}`, '12/01 이마트 58,300', '12/02 스타벅스 4,500'];
+  const text = lines.join('\n');
+  await page.goto('/');
+  const input = page.getByRole('textbox', { name: '비서에게 묻기' });
+  await input.click();
+  // 붙여 넣기처럼 한 번에 넣는다(줄마다 Enter를 누르지 않는다).
+  await page.keyboard.insertText(text);
+  await expect(input).toHaveValue(text);
+  await input.press('Enter');
+
+  const panel = panelOf(page);
+  const bubble = panel.locator('p.self-end', { hasText: lines[0] });
+  await expect(bubble).toBeVisible();
+  expect(await bubble.evaluate((element) => element.textContent)).toBe(text);
+  // 화면에서도 세 줄이다(whitespace-pre-wrap).
+  expect(await bubble.evaluate((element) => (element as HTMLElement).innerText.split('\n'))).toEqual(lines);
+  await expect(panel.getByText(`(fake) ${lines[0]}`)).toBeVisible();
+  await waitForTurnEnd(page);
+});
+
+test('페이지와 /api/*의 보안 헤더와 캐시 지시', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response).not.toBeNull();
+  const security = {
+    'x-frame-options': 'DENY',
+    'content-security-policy': "frame-ancestors 'none'",
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'same-origin',
+  };
+  expect(await response!.allHeaders()).toMatchObject(security);
+
+  const api = await page.request.get('/api/conversations');
+  expect(api.status()).toBe(200);
+  expect(api.headers()).toMatchObject({ ...security, 'cache-control': 'no-store' });
+});
+
+test('로그아웃하면 /login으로 가고 쿠키가 없으며 뒤로 가도 데이터가 보이지 않는다', async ({ page, context }) => {
+  await page.goto('/');
+  await expect(page.getByText(facts.monthTotal, { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '로그아웃' }).click();
+  await expect(page).toHaveURL(`${APP_URL}/login`);
+  await expect(page.getByRole('button', { name: '로그인' })).toBeVisible();
+  expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain('ac_session');
+
+  await page.goBack();
+  await expect(page).toHaveURL(`${APP_URL}/login`);
+  await expect(page.getByRole('button', { name: '로그인' })).toBeVisible();
+  await expect(page.getByText(facts.monthTotal, { exact: true })).toHaveCount(0);
 });
