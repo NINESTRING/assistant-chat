@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { CATEGORIES } from './categories';
-import { spendingParams } from './search-params';
+import { diaryParams, scheduleApiRange, scheduleParams, spendingParams, workoutParams } from './search-params';
 
 // 2026-11-30T15:00Z는 한국 시간으로 2026-12-01 00:00: 자정·월말 경계.
 const now = new Date('2026-11-30T15:00:00Z');
@@ -59,4 +59,91 @@ test('카테고리 목록이 API와 같다', () => {
   const apiCategories = [...list![1].matchAll(/'([^']*)'/g)].map((match) => match[1]);
   expect(apiCategories.length).toBeGreaterThan(0);
   expect([...CATEGORIES]).toEqual(apiCategories);
+});
+
+describe('diaryParams', () => {
+  test('아무것도 없으면 빈 값', () => {
+    expect(diaryParams({})).toEqual({});
+  });
+
+  test('키워드 "미용실, ,염색"은 미용실,염색으로', () => {
+    expect(diaryParams({ keywords: '미용실, ,염색' })).toEqual({ keywords: '미용실,염색' });
+  });
+
+  test('키워드가 비면 파라미터를 보내지 않는다', () => {
+    expect(diaryParams({ keywords: '' })).not.toHaveProperty('keywords');
+    expect(diaryParams({ keywords: ' , ,' })).not.toHaveProperty('keywords');
+  });
+
+  test('API 상한(한 단어 40자, 20개)을 넘는 키워드는 버린다', () => {
+    expect(diaryParams({ keywords: '가'.repeat(40) }).keywords).toBe('가'.repeat(40));
+    expect(diaryParams({ keywords: '가'.repeat(41) })).not.toHaveProperty('keywords');
+    const twenty = Array.from({ length: 20 }, (_, i) => `w${i}`).join(',');
+    expect(diaryParams({ keywords: twenty }).keywords).toBe(twenty);
+    expect(diaryParams({ keywords: `${twenty},w20` })).not.toHaveProperty('keywords');
+  });
+
+  test('2026-02-30 같은 형식만 맞는 날짜는 API에 맡기지 않고 버린다', () => {
+    expect(diaryParams({ from: '2026-02-30', to: '2026-03-01' })).toEqual({ to: '2026-03-01' });
+    expect(diaryParams({ from: '2026-3-1' })).toEqual({});
+    expect(diaryParams({ to: '2026-13-01' })).toEqual({});
+  });
+
+  test('from이 to보다 뒤면 둘 다 버린다', () => {
+    expect(diaryParams({ from: '2026-11-20', to: '2026-11-10', keywords: '미용실' })).toEqual({ keywords: '미용실' });
+  });
+
+  test('기간은 한쪽만 줘도 된다', () => {
+    expect(diaryParams({ from: '2026-11-01' })).toEqual({ from: '2026-11-01' });
+    expect(diaryParams({ from: '2026-11-01', to: '2026-11-01' })).toEqual({ from: '2026-11-01', to: '2026-11-01' });
+  });
+});
+
+describe('workoutParams', () => {
+  test('운동 기본 기간은 한국 시간의 올해', () => {
+    expect(workoutParams({}, new Date('2026-12-31T15:00:00Z'))).toEqual({ from: '2027-01-01', to: '2027-01-01' });
+    expect(workoutParams({}, new Date('2026-12-31T14:59:00Z'))).toEqual({ from: '2026-01-01', to: '2026-12-31' });
+  });
+
+  test('한쪽만 주면 다른 쪽은 기본값', () => {
+    const now = new Date('2026-12-09T03:00:00Z');
+    expect(workoutParams({ from: '2025-06-01' }, now)).toEqual({ from: '2025-06-01', to: '2026-12-09' });
+    expect(workoutParams({ to: '2026-06-30' }, now)).toEqual({ from: '2026-01-01', to: '2026-06-30' });
+  });
+
+  test('2026-02-30 같은 형식만 맞는 날짜는 API에 맡기지 않고 버린다', () => {
+    const now = new Date('2026-12-09T03:00:00Z');
+    expect(workoutParams({ from: '2026-02-30', to: '2026-02-31' }, now)).toEqual({ from: '2026-01-01', to: '2026-12-09' });
+  });
+
+  test('from이 to보다 뒤면 둘 다 버린다', () => {
+    const now = new Date('2026-12-09T03:00:00Z');
+    expect(workoutParams({ from: '2026-11-20', to: '2026-11-10' }, now)).toEqual({ from: '2026-01-01', to: '2026-12-09' });
+    // 미래의 from만 주면 기본 to(오늘)보다 뒤라 둘 다 기본값
+    expect(workoutParams({ from: '2027-03-01' }, now)).toEqual({ from: '2026-01-01', to: '2026-12-09' });
+  });
+});
+
+describe('scheduleParams', () => {
+  test('기간이 없으면 빈 값(다가오는 일정)', () => {
+    expect(scheduleParams({})).toEqual({});
+    expect(scheduleApiRange({})).toEqual({});
+  });
+
+  test('2026-02-30 같은 형식만 맞는 날짜는 API에 맡기지 않고 버린다', () => {
+    expect(scheduleParams({ from: '2026-02-30', to: '2026-03-31' })).toEqual({ to: '2026-03-31' });
+    expect(scheduleParams({ from: '2026-11-01T09:00' })).toEqual({});
+  });
+
+  test('from이 to보다 뒤면 둘 다 버린다', () => {
+    expect(scheduleParams({ from: '2026-11-20', to: '2026-11-10' })).toEqual({});
+  });
+
+  test('API에는 그날 00:00부터 23:59까지의 한국 로컬 시각으로 보낸다', () => {
+    expect(scheduleApiRange({ from: '2026-11-01', to: '2026-11-30' })).toEqual({
+      from: '2026-11-01T00:00',
+      to: '2026-11-30T23:59',
+    });
+    expect(scheduleApiRange({ to: '2026-11-30' })).toEqual({ to: '2026-11-30T23:59' });
+  });
 });

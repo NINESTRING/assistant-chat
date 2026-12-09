@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatScheduleTime, isMonth, kstMonth, kstToday, monthRange, nextMonth, previousMonth } from './kst';
+import { formatDayHeading, formatScheduleTime, isMonth, kstMonth, kstToday, monthRange, nextMonth, previousMonth } from './kst';
 
 describe('kst', () => {
   it('kstMonth는 한국 시간 월 경계를 따른다', () => {
@@ -28,6 +28,12 @@ describe('kst', () => {
     expect(formatScheduleTime('2030-06-10T14:00')).toBe('6월 10일 (월) 14:00');
     expect(formatScheduleTime('2030-06-10T00:05')).toBe('6월 10일 (월) 00:05');
     expect(formatScheduleTime('2026-12-13T23:59')).toBe('12월 13일 (일) 23:59');
+  });
+  it('formatDayHeading은 날짜 문자열을 옮기지 않고 요일을 달력에서 구한다', () => {
+    expect(formatDayHeading('2026-12-13')).toBe('2026년 12월 13일 (일)');
+    expect(formatDayHeading('2026-12-31')).toBe('2026년 12월 31일 (목)');
+    expect(formatDayHeading('2027-01-01')).toBe('2027년 1월 1일 (금)');
+    expect(formatDayHeading('2028-02-29')).toBe('2028년 2월 29일 (화)');
   });
   it('isMonth는 형식을 검사한다', () => {
     expect(isMonth('2026-12')).toBe(true);

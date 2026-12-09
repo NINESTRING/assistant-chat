@@ -33,12 +33,21 @@ export function monthRange(month: string): { from: string; to: string } {
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
+function weekdayOf(year: number, month: number, day: number): string {
+  return WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+}
+
+/** 날짜만 있는 값 `YYYY-MM-DD`를 `2026년 12월 13일 (일)`로. 시간대를 거치지 않고 요일은 달력 날짜에서 구한다. */
+export function formatDayHeading(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return `${year}년 ${month}월 ${day}일 (${weekdayOf(year, month, day)})`;
+}
+
 /** API가 준 한국 로컬 시각 `YYYY-MM-DDTHH:mm`을 옮기지 않고 보인다. 요일은 달력 날짜에서 구한다. */
 export function formatScheduleTime(startsAt: string): string {
   const [date, time] = startsAt.split('T');
   const [year, month, day] = date.split('-').map(Number);
-  const weekday = WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
-  return `${month}월 ${day}일 (${weekday}) ${time.slice(0, 5)}`;
+  return `${month}월 ${day}일 (${weekdayOf(year, month, day)}) ${time.slice(0, 5)}`;
 }
 
 export function isMonth(value: string | undefined): value is string {
