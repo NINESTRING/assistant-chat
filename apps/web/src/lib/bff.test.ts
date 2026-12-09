@@ -277,6 +277,17 @@ describe('forward', () => {
     expect(await response.json()).toEqual({ error: 'unauthorized' });
   });
 
+  it('upstream의 401 본문이 다른 곳에 복제(tee)되어 있어도 멈추지 않고 401', async () => {
+    // `next start`의 fetch처럼 응답 본문의 다른 갈래를 누가 들고 있다. 한 갈래만 cancel()하면 영영 끝나지 않는다.
+    const [branch, held] = new Response(JSON.stringify({ statusCode: 401 })).body!.tee();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(branch, { status: 401 }));
+    const timeout = sleep(1000).then(() => 'timeout' as const);
+    const result = await Promise.race([forward(request('/api/x'), '/unauthorized', {}, withSession), timeout]);
+    expect(result).not.toBe('timeout');
+    expect((result as Response).status).toBe(401);
+    await held.cancel();
+  });
+
   it('upstream이 죽어 있으면 502', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     await stop();

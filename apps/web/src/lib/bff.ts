@@ -56,6 +56,15 @@ async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | nul
   return body;
 }
 
+/**
+ * 쓰지 않는 upstream 본문을 버린다. `body.cancel()`이 아니라 끝까지 읽는다: `next start`에서 `await body.cancel()`이
+ * 끝나지 않아 API의 401에 BFF가 답하지 않고 멈췄다(e2e `/api/* 경로는 401로 바로 답한다`). Next가 서버의 fetch 응답을
+ * 복제할 때 쓰는 tee는 두 갈래가 모두 취소되어야 cancel()이 끝나므로 그 탓으로 본다. 버리는 본문은 오류 JSON처럼 작다.
+ */
+async function discardBody(upstream: Response): Promise<void> {
+  await upstream.arrayBuffer().catch(() => undefined);
+}
+
 /** upstream 헤더 중 브라우저에 줄 것만 고른다. Set-Cookie 등 나머지는 버린다. */
 function pickHeaders(upstream: Response): Headers {
   const headers = new Headers();
@@ -107,7 +116,7 @@ export async function forward(
   }
 
   if (upstream.status === 401) {
-    await upstream.body?.cancel();
+    await discardBody(upstream);
     return errorResponse(401, 'unauthorized');
   }
 
@@ -121,7 +130,7 @@ export async function forward(
   }
 
   if (NULL_BODY_STATUSES.has(upstream.status)) {
-    await upstream.body?.cancel();
+    await discardBody(upstream);
     // 본문이 있는 Response를 이 상태로 만들면 던진다.
     return new Response(null, { status: upstream.status, headers: pickHeaders(upstream) });
   }
