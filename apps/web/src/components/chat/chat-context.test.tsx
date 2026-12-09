@@ -61,3 +61,39 @@ test('close는 닫지만 대화 id는 남긴다', () => {
 test('Provider 밖에서 쓰면 던진다', () => {
   expect(() => renderHook(() => useChatPanel())).toThrow('ChatProvider');
 });
+
+test('session은 다른 대화를 열거나 새 대화를 시작할 때만 바뀐다', () => {
+  const { result } = setup();
+  const first = result.current.session;
+  act(() => result.current.openConversation('c1'));
+  const opened = result.current.session;
+  expect(opened).not.toBe(first);
+  act(() => result.current.openConversation('c1'));
+  expect(result.current.session).toBe(opened);
+  act(() => result.current.startWith('안녕'));
+  expect(result.current.session).not.toBe(opened);
+});
+
+test('adoptConversation은 새로 만든 대화의 id를 두되 session과 보낼 글은 그대로 둔다', () => {
+  const { result } = setup();
+  act(() => result.current.startWith('안녕'));
+  const session = result.current.session;
+  act(() => result.current.adoptConversation('c9'));
+  expect(result.current.conversationId).toBe('c9');
+  expect(result.current.session).toBe(session);
+  expect(result.current.open).toBe(true);
+  expect(result.current.pendingText).toBe('안녕');
+});
+
+test('forgetConversation은 열린 대화일 때만 새 대화로 비운다', () => {
+  const { result } = setup();
+  act(() => result.current.openConversation('c1'));
+  const session = result.current.session;
+  act(() => result.current.forgetConversation('c2'));
+  expect(result.current.conversationId).toBe('c1');
+  expect(result.current.session).toBe(session);
+  act(() => result.current.forgetConversation('c1'));
+  expect(result.current.conversationId).toBeNull();
+  expect(result.current.session).not.toBe(session);
+  expect(result.current.open).toBe(true);
+});

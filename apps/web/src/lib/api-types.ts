@@ -134,7 +134,9 @@ export interface Conversation {
   updatedAt: string;
 }
 
-// 저장된 AI SDK ModelMessage + createdAt. 내용은 느슨하게 둔다: Task 9에서 다듬는다.
+// 저장된 AI SDK ModelMessage + createdAt. part는 느슨하게 둔다: 화면이 쓰는 것은 text, tool-call(toolCallId, toolName,
+// input), tool-result(toolCallId, toolName, output: { type: 'text' | 'json' | 'error-text' | ..., value })뿐이고,
+// components/chat/history.ts가 모양을 확인하며 꺼낸다. 모르는 part는 건너뛴다.
 export interface MessagePart {
   type: string;
   text?: string;

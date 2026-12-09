@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { formatDayHeading, formatScheduleTime, isMonth, kstMonth, kstToday, monthRange, nextMonth, previousMonth } from './kst';
+import {
+  formatDayHeading,
+  formatScheduleTime,
+  isMonth,
+  kstMonth,
+  kstTime,
+  kstToday,
+  monthRange,
+  nextMonth,
+  previousMonth,
+} from './kst';
 
 describe('kst', () => {
   it('kstMonth는 한국 시간 월 경계를 따른다', () => {
@@ -41,5 +51,13 @@ describe('kst', () => {
     expect(isMonth('2026-00')).toBe(false);
     expect(isMonth('2026-1')).toBe(false);
     expect(isMonth(undefined)).toBe(false);
+  });
+
+  it('kstTime은 프로세스 시간대와 상관없이 한국 시각 HH:MM', () => {
+    // 이 순간은 UTC로 05:10, 뉴욕으로 00:10이지만 한국으로는 14:10이다.
+    expect(kstTime(new Date('2026-12-09T05:10:00Z'))).toBe('14:10');
+    expect(kstTime(new Date('2026-12-09T14:59:59Z'))).toBe('23:59'); // 자정 직전
+    expect(kstTime(new Date('2026-12-09T15:00:00Z'))).toBe('00:00'); // 한국 자정
+    expect(kstTime(new Date('2026-12-31T15:05:00Z'))).toBe('00:05'); // 해가 바뀌는 순간
   });
 });

@@ -1,0 +1,58 @@
+import { kstTime } from '@/lib/kst';
+
+/** 스트림이 오기 전에 BFF가 2xx가 아닌 상태로 답했다. 상태와 `Retry-After-chat`만 담는다: 응답 본문은 읽지 않는다. */
+export class ChatHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterSeconds?: number;
+
+  constructor(status: number, retryAfterSeconds?: number) {
+    super(`chat request failed with ${status}`);
+    this.name = 'ChatHttpError';
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+/** 스트림 안의 `error` 청크. 문구는 apps/api가 사용자에게 보이려고 고른 것이라 그대로 보인다. */
+export class ChatStreamError extends Error {
+  constructor(errorText: string) {
+    super(errorText);
+    this.name = 'ChatStreamError';
+  }
+}
+
+/** 응답에서 상태와 `Retry-After-chat`(초, 0 이상의 정수)만 읽어 오류로 만든다. */
+export function chatHttpErrorFrom(response: Response): ChatHttpError {
+  const header = response.headers.get('retry-after-chat');
+  const seconds = header !== null && /^\d+$/.test(header.trim()) ? Number(header.trim()) : undefined;
+  return new ChatHttpError(response.status, seconds);
+}
+
+const GENERIC = '문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.';
+const TOO_LONG = '메시지가 너무 깁니다(최대 30,000자).';
+
+/** 패널에 보일 한 문장. 알 수 없는 오류의 내용(영어 메시지, 응답 본문)은 보이지 않는다. */
+export function chatErrorMessage(error: unknown, now: Date = new Date()): string {
+  if (error instanceof ChatStreamError) return error.message.trim() === '' ? GENERIC : error.message;
+  if (!(error instanceof ChatHttpError)) return GENERIC;
+  switch (error.status) {
+    case 400:
+    case 413:
+      return TOO_LONG;
+    case 401:
+      return '로그인이 끝났습니다. 다시 로그인해 주세요.';
+    case 404:
+      return '대화를 찾을 수 없습니다.';
+    case 409:
+      return '이미 답변을 쓰고 있습니다. 끝난 뒤에 다시 보내 주세요.';
+    case 429: {
+      const when =
+        error.retryAfterSeconds === undefined
+          ? '잠시 뒤에'
+          : `${kstTime(new Date(now.getTime() + error.retryAfterSeconds * 1000))} 이후에`;
+      return `한 시간에 보낼 수 있는 메시지를 다 썼습니다. ${when} 다시 보낼 수 있습니다.`;
+    }
+    default:
+      return GENERIC;
+  }
+}

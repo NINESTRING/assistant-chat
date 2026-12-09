@@ -10,6 +10,11 @@ export function kstToday(now: Date = new Date()): string {
   return kstIso(now).slice(0, 10);
 }
 
+/** 그 순간의 한국 시각 `HH:MM`. */
+export function kstTime(at: Date): string {
+  return kstIso(at).slice(11, 16);
+}
+
 /** 지금의 한국 월 `YYYY-MM`. */
 export function kstMonth(now: Date = new Date()): string {
   return kstIso(now).slice(0, 7);
